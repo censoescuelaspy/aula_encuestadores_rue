@@ -1,0 +1,12 @@
+__pycache__/
+.ipynb_checkpoints/
+.venv/
+venv/
+salidas/*
+!salidas/.gitkeep
+.DS_Store
+site/
+firebase/*.log
+*.log
+appsscript_seguimiento/.clasp.json
+salidas_informes/

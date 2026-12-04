@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0b3b2e">
+<title>Aula de encuestadores · Magicplan y RUE</title>
+<link rel="stylesheet" href="aula.css">
+</head>
+<body>
+<canvas id="fx-bg" aria-hidden="true"></canvas>
+<a class="skip" href="#main">Saltar al contenido</a>
+<div class="layout">
+  <aside id="side" aria-label="Navegación del curso">
+    <a class="brand" href="#/"><span class="logo">RUE</span><span>Aula de<br>encuestadores<small>Magicplan · Instrumento RUE</small></span></a>
+    <nav id="nav"></nav>
+    <div class="side-foot">Versión borrador · contenido a validar</div>
+  </aside>
+  <div class="content">
+    <header class="topbar">
+      <button id="menu" aria-label="Abrir menú" aria-expanded="false">☰</button>
+      <div id="crumb" class="crumb"></div>
+      <a class="user" href="#/perfil" id="user">Ingresar</a>
+      <button id="logout" class="user" hidden>Salir</button>
+    </header>
+    <main id="main" tabindex="-1"></main>
+  </div>
+</div>
+<script src="data.js"></script>
+<script src="fxbg.js"></script>
+<script type="module" src="aula.js"></script>
+<div id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

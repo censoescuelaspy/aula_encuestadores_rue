@@ -1,0 +1,535 @@
+/* Aula de encuestadores · Magicplan e instrumento RUE.
+   Derivada del aula virtual del curso de Visualización de Datos (FACET-UNC): misma capa de datos (backend.js),
+   mismos estilos y efectos; vistas adaptadas a lecciones paso a paso, quizzes, casos de práctica y constancia. */
+import { crearBackend, msgError } from "./backend.js";
+import { heroHtml, afterRender, initFx } from "./fx.js";
+(async () => {
+"use strict";
+const D = window.CURSO, C = D.config, UMBRAL = D.umbral;
+const MOSTRAR_PENDIENTES = C.mostrar_pendientes !== false;
+
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = s => String(s ?? "").replace(/[&<>"']/g, m => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
+const empty = () => ({ done: {}, quiz: {}, leccion: {} });
+let S = empty(), USER = null, PERFIL = null, ES_DOC = false, ocupado = false, B;
+const KINV = "rue_invitado", RUTAS_INV = ["", "modulo", "recursos", "casos", "simulador"];
+let INV = false; try { INV = sessionStorage.getItem(KINV) === "1"; } catch {}
+const setInv = v => { INV = !!v; try { v ? sessionStorage.setItem(KINV, "1") : sessionStorage.removeItem(KINV); } catch {} };
+let tmr;
+const persist = () => { if (!USER || !PERFIL) return; clearTimeout(tmr); tmr = setTimeout(flush, 400); };
+const flush = () => { clearTimeout(tmr); if (USER && PERFIL) B.guardarProgreso(USER.uid, { done: S.done, quiz: S.quiz, leccion: S.leccion }).catch(e => aviso(msgError(e), "bad")); };
+addEventListener("pagehide", flush);
+function aviso(msg, tipo = "ok") { const t = $("#toast"); t.textContent = msg; t.className = "show " + tipo; clearTimeout(aviso.t); aviso.t = setTimeout(() => t.className = "", 4500); }
+const nombreCompleto = p => `${p?.nombres || ""} ${p?.apellidos || ""}`.trim();
+const slug = s => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^A-Za-z0-9]+/g, "_").replace(/^_|_$/g, "");
+const bar = (p, cls = "") => `<div class="bar ${cls}" role="progressbar" aria-valuenow="${Math.round(p * 100)}" aria-valuemin="0" aria-valuemax="100"><i style="width:${Math.round(p * 100)}%"></i></div>`;
+const conf = x => x && MOSTRAR_PENDIENTES ? '<span class="tag warn conf" title="Contenido supuesto en el borrador: validar con el instrumento oficial">⚠ A confirmar</span>' : "";
+const limpiar = t => MOSTRAR_PENDIENTES ? t : String(t).replace(/^⚠\s*/, "");
+const MODS = D.modulos, modulo = n => MODS.find(m => m.n === n);
+const BLOQUE_ICO = { "Inicio": "🧭", "Magicplan": "📐", "Cuestionario RUE": "📋", "App web CIALPA": "🗂️", "Práctica": "🧪" };
+const N_CASOS = MODS.find(m => m.bloque === "Práctica")?.n;
+
+/* ---------- avance ---------- */
+const aprobado = (id, st = S) => (st.quiz[id]?.mejor ?? -1) >= UMBRAL;
+function progMod(m, st = S) {
+  const items = 1 + m.actividades.length + m.quizIds.length;
+  const done = (st.done["lec_" + m.n] ? 1 : 0) + m.actividades.filter(a => st.done[a.id]).length + m.quizIds.filter(id => aprobado(id, st)).length;
+  return { done, items, pct: done / items };
+}
+const progTotal = (st = S) => { let d = 0, i = 0; MODS.forEach(m => { const p = progMod(m, st); d += p.done; i += p.items; }); return i ? d / i : 0; };
+const requisitos = (st = S) => MODS.flatMap(m => [{ ok: !!st.done["lec_" + m.n], t: `Lección del módulo ${m.n}` }, ...m.quizIds.map(id => ({ ok: aprobado(id, st), t: D.quizzes[id].tipo === "caso" ? D.quizzes[id].titulo : `Quiz del módulo ${m.n}` }))]);
+const certificado = (st = S) => requisitos(st).every(r => r.ok) && aprobado("final", st);
+function descargar(nombre, texto, mime = "text/csv") {
+  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([texto], { type: mime + ";charset=utf-8" })); a.download = nombre;
+  document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+}
+
+/* ---------- simulador del RUE (página aparte, resultados en este navegador) ---------- */
+const SIM_URL = "../simulador/";
+const simRes = () => { try { return JSON.parse(localStorage.getItem("rue_sim_resultados")) || {}; } catch { return {}; } };
+function syncSim() {
+  if (!USER || !PERFIL) return;
+  const r = simRes(); let cambio = false;
+  MODS.forEach(m => m.actividades.filter(a => a.tipo === "sim").forEach(a => {
+    const ej = a.id.replace(/^sim_/, "");
+    if ((r[ej]?.mejor ?? 0) >= UMBRAL && !S.done[a.id]) { S.done[a.id] = true; cambio = true; }
+  }));
+  if (cambio) persist();
+}
+function cargarSimDatos() {
+  if (window.RUE_SIM) return Promise.resolve(window.RUE_SIM);
+  return new Promise(ok => { const sc = document.createElement("script"); sc.src = SIM_URL + "sim_datos.js"; sc.onload = () => ok(window.RUE_SIM || null); sc.onerror = () => ok(null); document.head.appendChild(sc); });
+}
+async function vSimulador() {
+  const SIM = await cargarSimDatos(), r = simRes();
+  const tarjetas = SIM ? SIM.EJERCICIOS.map(e => { const x = r[e.id];
+    return `<div class="card"><span class="tag">${esc(e.nivel)}</span><h3 style="margin:.4rem 0 .2rem">${esc(e.titulo)}</h3><p class="muted" style="margin:0 0 .5rem">${esc(e.resumen)}</p>
+      <div class="muted">${x ? `Mejor resultado: <b>${x.mejor} %</b> ${x.mejor >= UMBRAL ? "✅" : ""} · ${x.intentos} intento(s)` : "Sin intentos en este dispositivo"}</div>
+      <a class="btn sm" style="margin-top:.6rem" href="${SIM_URL}?ej=${esc(e.id)}">Abrir ejercicio</a></div>`; }).join("")
+    : `<div class="card">No se pudo cargar la lista de ejercicios. <a href="${SIM_URL}">Abrí el simulador</a>.</div>`;
+  return `<h1>🖥️ Simulador del RUE</h1>
+  <p class="sub">Una copia de práctica de las pantallas del RUE para ensayar la carga del Relevamiento de Infraestructura antes de salir a campo.</p>
+  <div class="card note"><b>Cómo funciona.</b> Cada ejercicio trae una <b>ficha de campo</b> de una escuela ficticia. Ingresás con el usuario de práctica, cargás los datos como en el sistema real, guardás cada módulo y pedís la corrección. Con ${UMBRAL} % o más el ejercicio queda aprobado y se marca solo en el módulo ${N_CASOS}.
+  <div class="muted" style="margin-top:.4rem">Los resultados se guardan en este dispositivo. Si cambiás de celular o computadora, se empieza de cero.</div></div>
+  <div class="grid">${tarjetas}
+    <div class="card"><span class="tag">Sin nota</span><h3 style="margin:.4rem 0 .2rem">Modo libre</h3><p class="muted" style="margin:0 0 .5rem">Recorré todas las pantallas para conocerlas, sin ficha ni corrección.</p><a class="btn sm sec" href="${SIM_URL}?ej=libre">Abrir</a></div></div>
+  ${SIM && MOSTRAR_PENDIENTES ? `<h2>⚠ Supuestos del simulador</h2><div class="card"><ul style="margin:0;padding-left:1.2rem">${SIM.SUPUESTOS.map(x => `<li>${esc(x)}</li>`).join("")}</ul></div>` : ""}`;
+}
+
+/* ---------- navegación ---------- */
+function navHtml(ruta) {
+  const it = (h, t, extra = "") => `<a href="#${h}" ${ruta === h ? 'aria-current="page"' : ""}><span>${t}</span>${extra}</a>`;
+  let h = it("/", "🏠 Inicio");
+  let bloque = "";
+  MODS.forEach(m => {
+    if (m.bloque !== bloque) { bloque = m.bloque; h += `<div class="grp">${BLOQUE_ICO[bloque] || ""} ${esc(bloque)}</div>`; }
+    const p = USER ? progMod(m) : null;
+    h += it(`/modulo/${m.n}`, `${m.n}. ${esc(m.corto)}`, p ? `<span class="dot">${p.pct >= 1 ? "✅" : Math.round(p.pct * 100) + "%"}</span>` : "");
+  });
+  h += `<div class="grp">🖥️ Práctica guiada</div>` + it("/simulador", "🖥️ Simulador del RUE");
+  h += `<div class="grp">🎓 Cierre</div>` + it("/final", "📝 Evaluación final", USER ? `<span class="dot">${aprobado("final") ? "✅" : ""}</span>` : "") + it("/notas", "📊 Mi avance y constancia");
+  h += `<div class="grp">Apoyo</div>` + it("/recursos", "📚 Recursos y glosario");
+  if (USER) h += `<div class="grp">Cuenta</div>` + it("/perfil", "👤 Mi perfil") + (ES_DOC ? it("/docente", "🧑‍🏫 Panel de supervisión") : "");
+  else h += `<div class="grp">Cuenta</div>` + it("/acceso", "🔑 Ingresar o crear cuenta");
+  $("#nav").innerHTML = h;
+  $("#user").textContent = USER ? (PERFIL?.nombres || "").split(" ")[0] || "Mi cuenta" : "Ingresar";
+  $("#user").setAttribute("href", USER ? "#/perfil" : "#/acceso");
+}
+function sincronizarMenu() {
+  const menu = $("#menu"), side = $("#side"), abierto = side.classList.contains("open");
+  side.inert = document.body.classList.contains("guest") || (matchMedia("(max-width: 820px)").matches && !abierto);
+  menu.setAttribute("aria-expanded", String(abierto)); menu.setAttribute("aria-label", abierto ? "Cerrar menú" : "Abrir menú");
+}
+
+/* ---------- inicio ---------- */
+const bannerBorrador = () => MOSTRAR_PENDIENTES ? `<div class="note"><b>Versión borrador para ensayo.</b> Las piezas marcadas ${conf(true)} son supuestos que el equipo técnico debe validar contra el instrumento RUE oficial y la configuración de Magicplan del proyecto.</div>` : "";
+function tarjetasModulos(conAvance) {
+  let html = "", bloque = "";
+  MODS.forEach(m => {
+    if (m.bloque !== bloque) { if (bloque) html += "</div>"; bloque = m.bloque; html += `<h2>${BLOQUE_ICO[bloque] || ""} ${esc(bloque)}</h2><div class="grid">`; }
+    const p = progMod(m);
+    html += `<a class="card link" href="#/modulo/${m.n}"><div class="row" style="justify-content:space-between"><span class="tag">Módulo ${m.n} · ${esc(m.duracion)}</span>${conAvance && p.pct >= 1 ? '<span class="tag ok">Completo</span>' : ""}</div>
+      <h3 style="margin-top:.5rem">${esc(m.titulo)}</h3><p class="muted" style="margin:.3rem 0 .5rem">${esc(m.resumen)}</p>${conAvance ? `${bar(p.pct, p.pct >= 1 ? "ok" : "")}<span class="muted">${p.done}/${p.items} completado</span>` : ""}</a>`;
+  });
+  return html + "</div>";
+}
+function vInicio() {
+  const sig = MODS.find(m => progMod(m).pct < 1), pt = progTotal();
+  const quizOk = Object.keys(D.quizzes).filter(id => aprobado(id)).length;
+  return `${heroHtml(pt, esc((PERFIL?.nombres || "").split(" ")[0]))}
+  ${bannerBorrador()}
+  <div class="kpis">
+    <div class="card"><div class="muted">Avance del curso</div><div class="big">${Math.round(pt * 100)}%</div>${bar(pt)}</div>
+    <div class="card"><div class="muted">Quizzes y casos aprobados</div><div class="big">${quizOk}/${Object.keys(D.quizzes).length}</div><div class="muted">se aprueba con ${UMBRAL}% o más</div></div>
+    <div class="card"><div class="muted">Constancia</div><div class="big">${certificado() ? "✅" : "—"}</div><div class="muted">${certificado() ? '<a href="#/notas">Ver e imprimir</a>' : "al completar todo y aprobar la evaluación final"}</div></div>
+  </div>
+  ${sig ? `<h2>Próximo paso</h2><a class="card link" href="#/modulo/${sig.n}"><span class="tag">Módulo ${sig.n}</span><h3>${esc(sig.titulo)}</h3><p class="muted" style="margin:.3rem 0 0">${esc(sig.resumen)}</p></a>`
+        : `<div class="card"><b>¡Completaste los ${MODS.length} módulos!</b> ${aprobado("final") ? 'Tu constancia está en <a href="#/notas">Mi avance</a>.' : 'Ya podés rendir la <a href="#/final">evaluación final</a>.'}</div>`}
+  ${tarjetasModulos(true)}
+  <h2>Cómo funciona esta aula</h2>
+  <div class="card"><ol style="margin:0;padding-left:1.2rem">
+   <li><b>Estudiá</b> cada módulo paso a paso. Está pensado para leer en el celular, en sesiones cortas.</li>
+   <li><b>Practicá</b> en Magicplan con tu propio proyecto de práctica y marcá las actividades.</li>
+   <li><b>Ensayá</b> la carga de datos en el <a href="#/simulador">Simulador del RUE</a>, con escuelas ficticias y corrección automática.</li>
+   <li><b>Respondé</b> el quiz de cada módulo y los casos de campo; reintentos ilimitados, cuenta tu mejor resultado.</li>
+   <li><b>Rendí</b> la evaluación final y descargá tu constancia en <a href="#/notas">Mi avance</a>.</li></ol>
+   <p class="muted" style="margin-bottom:0">Tu avance se guarda en tu cuenta. Tu supervisor puede ver tu avance y tus resultados.</p></div>`;
+}
+function vInicioInvitado() {
+  return `${heroHtml(null)}
+  <div class="card note"><b>Estás viendo el aula como invitado.</b> Podés recorrer las lecciones y los recursos. Para responder quizzes, marcar tu avance y obtener la constancia necesitás una cuenta.
+   <span class="row" style="margin-top:.5rem"><a class="btn sm" href="#/acceso">Ingresar</a><a class="btn sm sec" href="#/registro">Crear cuenta</a></span></div>
+  ${bannerBorrador()}${tarjetasModulos(false)}`;
+}
+
+/* ---------- módulo: lección paso a paso ---------- */
+function pasoHtml(m, i) {
+  const p = m.pasos[i];
+  return `<div class="lec-paso">
+    <div class="row" style="justify-content:space-between"><span class="muted">Paso ${i + 1} de ${m.pasos.length}</span>${conf(p.confirmar)}</div>
+    <h3>${esc(p.t)}</h3>
+    <ul class="lec-txt">${p.txt.map(t => `<li>${esc(t)}</li>`).join("")}</ul>
+    ${p.tip ? `<div class="lec-tip"><b>💡 Consejo:</b> ${esc(p.tip)}</div>` : ""}
+    ${p.alerta ? `<div class="lec-alerta"><b>${p.alerta.startsWith("⚠") ? "Pendiente de validar:" : "⚠ Atención:"}</b> ${esc(limpiar(p.alerta))}</div>` : ""}
+    ${(p.img || []).length ? `<div class="lec-imgs">${p.img.map(f => `<figure><button type="button" class="lec-img" data-zoom="${esc(f.src)}" aria-label="Ampliar: ${esc(f.alt)}"><img src="${esc(f.src)}" alt="${esc(f.alt)}" loading="lazy"></button><figcaption class="muted">${esc(f.alt)}</figcaption></figure>`).join("")}</div>` : ""}
+    ${p.captura ? `<div class="lec-captura" role="img" aria-label="${esc(p.captura)}"><span>📷</span><div><b>Espacio para captura o video</b><br><span class="muted">${esc(p.captura)}</span></div></div>` : ""}
+  </div>`;
+}
+function vModulo(n) {
+  const m = modulo(n); if (!m) return vInicio();
+  const p = progMod(m), prev = modulo(n - 1), next = modulo(n + 1);
+  const i = Math.min(S.leccion[n] || 0, m.pasos.length - 1);
+  return `<span class="tag">${BLOQUE_ICO[m.bloque] || ""} ${esc(m.bloque)} · Módulo ${m.n}</span> <span class="tag">⏱ ${esc(m.duracion)}</span>
+  <h1>${esc(m.titulo)}</h1><p class="sub">${esc(m.resumen)}</p>
+  ${USER ? `<div id="prog_mod">${bar(p.pct, p.pct >= 1 ? "ok" : "")}<span class="muted">${p.done}/${p.items} completado</span></div>` : ""}
+  <h2>🎯 Al terminar vas a poder…</h2><div class="card"><ul style="margin:0;padding-left:1.2rem">${m.objetivos.map(o => `<li>${esc(o)}</li>`).join("")}</ul></div>
+  <h2>📖 Lección paso a paso</h2>
+  <div class="card lec" id="lec" tabindex="0" aria-label="Lección. Usá las flechas del teclado para avanzar.">
+    <div class="lec-dots" role="tablist">${m.pasos.map((x, j) => `<button type="button" class="lec-dot ${j === i ? "on" : ""} ${j < i ? "visto" : ""}" data-paso="${j}" aria-label="Paso ${j + 1}: ${esc(x.t)}" title="${esc(x.t)}"></button>`).join("")}</div>
+    <div id="lec_body">${pasoHtml(m, i)}</div>
+    <div class="row lec-nav"><button type="button" class="btn sec" id="lprev" ${i === 0 ? "disabled" : ""}>← Anterior</button><button type="button" class="btn" id="lnext">${i === m.pasos.length - 1 ? "Terminé la lección ✓" : "Siguiente →"}</button></div>
+    <details style="margin-top:.6rem"><summary>Ver la lección completa en una sola página</summary>${m.pasos.map((_, j) => pasoHtml(m, j)).join("<hr>")}</details>
+  </div>
+  ${m.n === N_CASOS ? casosHtml() : ""}
+  ${m.actividades.length ? `<h2>✅ Actividades</h2>${m.actividades.map(a => `<div class="card"><div class="act">
+    <input type="checkbox" id="chk_${a.id}" ${a.tipo === "sim" ? "" : `data-act="${a.id}"`} ${S.done[a.id] ? "checked" : ""} ${USER && a.tipo !== "sim" ? "" : "disabled"}>
+    <div style="flex:1"><label for="chk_${a.id}" style="margin:0;font-weight:600">${esc(a.titulo)}</label> ${a.tipo === "practica" ? '<span class="tag">Práctica en Magicplan</span>' : a.tipo === "sim" ? '<span class="tag">Simulador del RUE</span>' : ""}
+    ${a.desc ? `<div class="muted">${esc(a.desc)}</div>` : ""}
+    ${a.tipo === "sim" ? `<div class="row" style="margin-top:.4rem"><a class="btn sm" href="${SIM_URL}?ej=${esc(a.id.replace(/^sim_/, ""))}">Abrir ejercicio</a><span class="muted">${simRes()[a.id.replace(/^sim_/, "")] ? `Mejor resultado: ${simRes()[a.id.replace(/^sim_/, "")].mejor} %` : ""}</span></div>` : ""}</div></div></div>`).join("")}` : ""}
+  ${m.quizIds.filter(id => D.quizzes[id].tipo === "quiz").map(quizCard).join("") ? `<h2>🧠 Quiz del módulo</h2>${m.quizIds.filter(id => D.quizzes[id].tipo === "quiz").map(quizCard).join("")}` : ""}
+  <div class="row" style="justify-content:space-between;margin-top:1.5rem">${prev ? `<a class="btn sec" href="#/modulo/${prev.n}">← Módulo ${prev.n}</a>` : "<span></span>"}${next ? `<a class="btn sec" href="#/modulo/${next.n}">Módulo ${next.n} →</a>` : `<a class="btn" href="#/final">Ir a la evaluación final →</a>`}</div>`;
+}
+function bindModulo(n) {
+  const m = modulo(n), lec = $("#lec");
+  const ir = j => {
+    j = Math.max(0, Math.min(m.pasos.length - 1, j)); S.leccion[n] = j; persist();
+    $("#lec_body").innerHTML = pasoHtml(m, j);
+    $$(".lec-dot", lec).forEach((d, k) => { d.classList.toggle("on", k === j); d.classList.toggle("visto", k < j); });
+    $("#lprev").disabled = j === 0; $("#lnext").textContent = j === m.pasos.length - 1 ? "Terminé la lección ✓" : "Siguiente →";
+  };
+  $("#lprev").addEventListener("click", () => ir((S.leccion[n] || 0) - 1));
+  $("#lnext").addEventListener("click", () => {
+    const j = S.leccion[n] || 0;
+    if (j < m.pasos.length - 1) { ir(j + 1); lec.scrollIntoView({ behavior: "smooth", block: "start" }); return; }
+    if (!USER) return aviso("Ingresá con tu cuenta para guardar tu avance.", "bad");
+    S.done["lec_" + n] = true; persist(); aviso("Lección completada ✔"); render();
+  });
+  $$(".lec-dot", lec).forEach(d => d.addEventListener("click", () => ir(+d.dataset.paso)));
+  lec.addEventListener("keydown", e => { if (e.key === "ArrowRight") { ir((S.leccion[n] || 0) + 1); e.preventDefault(); } else if (e.key === "ArrowLeft") { ir((S.leccion[n] || 0) - 1); e.preventDefault(); } });
+  $$("[data-act]").forEach(c => c.addEventListener("change", () => { if (c.checked) S.done[c.dataset.act] = true; else delete S.done[c.dataset.act]; persist(); render(); }));
+}
+
+/* ---------- quizzes, casos y evaluación final ---------- */
+function quizCard(id) {
+  const Q = D.quizzes[id], qq = S.quiz[id], ok = aprobado(id);
+  return `<div class="card quizcard"><div class="row" style="justify-content:space-between"><div><b>${esc(Q.titulo)}</b>${Q.nivel ? ` <span class="tag">${esc(Q.nivel)}</span>` : ""}
+    <div class="muted">${Q.preguntas.length} preguntas · se aprueba con ${UMBRAL}% · reintentos ilimitados</div>
+    ${qq ? `<div class="muted">Mejor: <b>${qq.mejor}%</b> · Intentos: ${qq.intentos.length} ${ok ? '<span class="tag ok">Aprobado</span>' : ""}</div>` : ""}</div>
+    ${USER ? `<a class="btn" href="#/quiz/${id}">${qq ? "Reintentar" : Q.tipo === "caso" ? "Resolver el caso" : "Comenzar quiz"}</a>` : '<span class="muted">🔒 Ingresá para responder</span>'}</div></div>`;
+}
+function casosHtml() {
+  const ids = Object.keys(D.quizzes).filter(id => D.quizzes[id].tipo === "caso");
+  return `<h2>🧪 Casos de campo</h2><p class="muted" style="margin-top:0">Situaciones reales que exigen decidir qué registrar. Aprobados: ${ids.filter(id => aprobado(id)).length}/${ids.length}.</p>${ids.map(id => `${casoResumen(D.quizzes[id])}${quizCard(id)}`).join("")}`;
+}
+const casoResumen = Q => `<div class="caso"><p>${esc(Q.situacion)}</p>${Q.plano ? planoSvg(Q.plano) : ""}</div>`;
+
+/* Planos esquemáticos de los casos (SVG accesible, en metros aproximados). */
+function planoSvg(k) {
+  const W = 360, H = 170, base = (inner, alt) => `<svg class="plano" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(alt)}">${inner}</svg>`;
+  const pared = (d, cls = "") => `<path class="pl-muro ${cls}" d="${d}"/>`, txt = (x, y, t, cls = "") => `<text class="pl-txt ${cls}" x="${x}" y="${y}" text-anchor="middle">${esc(t)}</text>`;
+  if (k === "aula_deposito") return base(`${pared("M20 20 H200 V150 H20 Z")}${pared("M200 20 H340 V150 H200")}<line class="pl-puerta" x1="90" x2="120" y1="150" y2="150"/><line class="pl-puerta" x1="250" x2="280" y1="150" y2="150"/>
+    <rect class="pl-pizarra" x="60" y="24" width="100" height="6"/>${txt(110, 75, "Bloque 2 · Aula 3")}${txt(110, 95, "uso actual: depósito", "pl-mut")}${[0, 1, 2, 3].map(j => `<rect class="pl-obj" x="${50 + j * 30}" y="110" width="18" height="12"/>`).join("")}${txt(270, 85, "Bloque 2 · Aula 4")}`,
+    "Plano esquemático del bloque B: el aula B-01 tiene pizarrón y pupitres apilados; a su derecha el aula B-02.");
+  if (k === "no_cierra") return base(`${pared("M60 20 H300 V150 H60")}<path class="pl-muro pl-error" d="M60 150 V110"/><path class="pl-gap" d="M60 110 V20"/>
+    ${txt(180, 14, "Norte 8,20 m")}${txt(180, 166, "Sur 8,20 m")}<text class="pl-txt" x="312" y="90" transform="rotate(90 312 90)" text-anchor="middle">Este 6,10 m</text><text class="pl-txt pl-err" x="44" y="132" transform="rotate(-90 44 132)" text-anchor="middle">Oeste 1,60 m</text>${txt(180, 90, "¿Por qué no cierra?", "pl-mut")}`,
+    "Aula rectangular dibujada a mano: norte y sur 8,20 m, este 6,10 m, oeste 1,60 m. El contorno queda abierto en el lado oeste.");
+  if (k === "sanitario") return base(`${pared("M20 20 H340 V150 H20 Z")}<line class="pl-puerta" x1="160" x2="200" y1="150" y2="150"/>
+    ${[0, 1, 2, 3, 4, 5].map(j => { const x = 40 + j * 50, est = j < 3 ? "" : j < 5 ? "pl-reg" : "pl-mal"; return `<rect class="pl-obj ${est}" x="${x}" y="28" width="30" height="30" rx="6"/>${txt(x + 15, 70, j < 3 ? "OK" : j < 5 ? "sin tapa" : "clausurado", "pl-mini")}`; }).join("")}
+    ${[0, 1, 2, 3].map(j => { const x = 60 + j * 70, est = j < 2 ? "" : "pl-mal"; return `<rect class="pl-obj ${est}" x="${x}" y="110" width="40" height="18" rx="4"/>${txt(x + 20, 142, j < 2 ? "con canilla" : "sin canilla", "pl-mini")}`; }).join("")}`,
+    "Sanitario de estudiantes: 6 inodoros (3 en buen estado, 2 sin tapa que funcionan, 1 clausurado) y 4 lavatorios (2 con canilla y 2 sin canilla).");
+  return "";
+}
+
+const QZ = {};
+const shuffle = a => { a = [...a]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+function preguntasFinal() {
+  const pool = Object.values(D.quizzes).flatMap(Q => Q.preguntas.map(p => ({ ...p, origen: Q.titulo })));
+  return shuffle(pool).slice(0, D.final.n);
+}
+function quizDef(id) { return id === "final" ? { titulo: D.final.titulo, tipo: "final", modulo: null } : D.quizzes[id]; }
+function nuevoQuiz(id) {
+  const base = id === "final" ? preguntasFinal() : shuffle(D.quizzes[id].preguntas);
+  QZ[id] = { preguntas: base.map(p => ({ ...p, ops: shuffle(p.o.map((t, i) => ({ t, ok: i === p.c }))) })), resp: {}, hecho: false };
+}
+function vQuiz(id) {
+  const Q = quizDef(id); if (!Q) return vInicio();
+  if (!QZ[id]) nuevoQuiz(id);
+  const z = QZ[id], total = z.preguntas.length, volver = Q.modulo ? `#/modulo/${Q.modulo}` : "#/";
+  let html = `<a href="${volver}">← ${Q.modulo ? `Módulo ${Q.modulo}` : "Inicio"}</a><h1>${Q.tipo === "caso" ? "" : "Quiz · "}${esc(Q.titulo)}</h1>
+   <p class="sub">Elegí una opción por pregunta. Al enviar vas a ver la corrección y la explicación. Se aprueba con ${UMBRAL}%.</p>
+   ${Q.tipo === "caso" ? `<div class="card">${casoResumen(Q)}</div>` : ""}`;
+  if (z.hecho) {
+    const ok = z.preguntas.filter((p, i) => p.ops[z.resp[i]]?.ok).length, pct = Math.round(ok / total * 100);
+    html += `<div class="card"><div class="big">${pct}%</div><div>${ok} de ${total} correctas · mejor resultado: <b>${S.quiz[id].mejor}%</b> ${pct >= UMBRAL ? '<span class="tag ok">Aprobado</span>' : '<span class="tag bad">Repasá y reintentá</span>'}</div></div>`;
+  }
+  html += `<form id="qf">${z.preguntas.map((p, i) => `<fieldset class="q"><legend>${i + 1}. ${esc(p.q)} ${conf(p.confirmar)}</legend>
+    ${p.ops.map((o, j) => { const sel = z.resp[i] === j, cls = z.hecho ? (o.ok ? "right" : sel ? "wrong" : "") : ""; return `<label class="opt ${cls}" style="font-weight:400;margin:.15rem 0"><input type="radio" name="q${i}" value="${j}" ${sel ? "checked" : ""} ${z.hecho ? "disabled" : ""}><span>${esc(o.t)} ${z.hecho && o.ok ? "✔" : z.hecho && sel ? "✘" : ""}</span></label>`; }).join("")}
+    ${z.hecho ? `<div class="why"><b>${p.ops[z.resp[i]]?.ok ? "Correcto." : "Incorrecto."}</b> ${esc(p.why)}${p.origen ? ` <span class="muted">(${esc(p.origen)})</span>` : ""}</div>` : ""}</fieldset>`).join("")}
+    <div class="row">${z.hecho ? `<button type="button" class="btn" id="retry">Reintentar ${id === "final" ? "con otras preguntas" : "con orden distinto"}</button><a class="btn sec" href="${volver}">Volver</a>` : `<button class="btn" type="submit" id="send">Enviar respuestas</button><span class="muted" id="qmsg"></span>`}</div></form>`;
+  return html;
+}
+function bindQuiz(id) {
+  const z = QZ[id], f = $("#qf"), Q = quizDef(id); if (!f) return;
+  $("#retry")?.addEventListener("click", () => { nuevoQuiz(id); render(); });
+  f.addEventListener("submit", async e => {
+    e.preventDefault();
+    z.preguntas.forEach((_, i) => { const r = f.querySelector(`input[name=q${i}]:checked`); if (r) z.resp[i] = +r.value; });
+    const faltan = z.preguntas.length - Object.keys(z.resp).length;
+    if (faltan) { $("#qmsg").textContent = `Faltan ${faltan} pregunta(s) por responder.`; return; }
+    const ok = z.preguntas.filter((p, i) => p.ops[z.resp[i]].ok).length, pct = Math.round(ok / z.preguntas.length * 100);
+    const intento = { id: crypto.randomUUID(), quizId: id, sesion: Q.modulo || 0, quizTitulo: Q.titulo, fecha: new Date().toISOString(), pct,
+      respuestas: z.preguntas.map((p, i) => ({ pregunta: p.q, respuesta: p.ops[z.resp[i]].t, correcta: p.ops.find(o => o.ok).t, acierto: p.ops[z.resp[i]].ok })) };
+    const boton = $("#send"); boton.disabled = true; $("#qmsg").textContent = "Guardando respuestas…";
+    try { await B.guardarIntentoQuiz(USER.uid, intento); }
+    catch (er) { boton.disabled = false; $("#qmsg").textContent = `No se guardaron las respuestas: ${msgError(er)}. Volvé a intentar.`; return; }
+    const q = S.quiz[id] || { mejor: 0, intentos: [] };
+    q.intentos.push({ id: intento.id, t: intento.fecha, pct }); q.mejor = Math.max(q.mejor, pct); S.quiz[id] = q; flush();
+    z.hecho = true; render(); window.scrollTo({ top: 0, behavior: "smooth" });
+  });
+}
+function vFinal() {
+  const req = requisitos(), faltan = req.filter(r => !r.ok), qq = S.quiz.final;
+  return `<h1>📝 Evaluación final</h1><p class="sub">${D.final.n} preguntas sorteadas de todos los módulos y casos. Se aprueba con ${UMBRAL}%. Podés reintentar; cada intento trae preguntas distintas.</p>
+  ${qq ? `<div class="card"><b>Mejor resultado: ${qq.mejor}%</b> · ${qq.intentos.length} intento(s) ${aprobado("final") ? '<span class="tag ok">Aprobada</span>' : ""}</div>` : ""}
+  ${faltan.length ? `<div class="card note"><b>Antes de rendir, te conviene completar:</b><ul>${faltan.map(r => `<li>${esc(r.t)}</li>`).join("")}</ul>Podés rendir igual para practicar, pero la constancia exige todo completo.</div>` : '<div class="card"><b>Tenés todo completo.</b> ¡Éxitos!</div>'}
+  <a class="btn" href="#/quiz/final">${qq ? "Rendir de nuevo" : "Comenzar la evaluación"}</a>`;
+}
+
+/* ---------- avance y constancia ---------- */
+function vNotas() {
+  const cert = certificado(), fecha = new Date().toLocaleDateString("es-PY", { dateStyle: "long" });
+  const filas = MODS.map(m => { const p = progMod(m); return `<tr><td>${m.n}. ${esc(m.corto)}</td><td>${S.done["lec_" + m.n] ? "✅" : "⬜"}</td><td>${m.actividades.filter(a => S.done[a.id]).length}/${m.actividades.length}</td><td>${m.quizIds.map(id => S.quiz[id] ? `${S.quiz[id].mejor}%${aprobado(id) ? " ✅" : ""}` : "–").join(" · ") || "–"}</td><td>${Math.round(p.pct * 100)}%</td></tr>`; }).join("");
+  return `<h1>Mi avance y constancia</h1><p class="sub">${esc(nombreCompleto(PERFIL))}${PERFIL?.cedula ? ` · C.I. ${esc(PERFIL.cedula)}` : ""}</p>
+  <div class="kpis"><div class="card"><div class="muted">Avance</div><div class="big">${Math.round(progTotal() * 100)}%</div>${bar(progTotal())}</div>
+   <div class="card"><div class="muted">Evaluación final</div><div class="big">${S.quiz.final ? S.quiz.final.mejor + "%" : "–"}</div></div>
+   <div class="card"><div class="muted">Estado</div><div class="big" style="font-size:1.3rem">${cert ? "Habilitado/a ✅" : "En curso"}</div></div></div>
+  <h2>Detalle por módulo</h2><div class="card tw"><table><thead><tr><th>Módulo</th><th>Lección</th><th>Actividades</th><th>Quiz / casos (mejor)</th><th>Avance</th></tr></thead><tbody>${filas}</tbody></table></div>
+  ${cert ? `<div class="card constancia"><div class="cons-top"><span class="logo">RUE</span><div><b>CONSTANCIA DE CAPACITACIÓN</b><div class="muted">${esc(C.programa)}</div></div></div>
+    <p>Se deja constancia de que <b>${esc(nombreCompleto(PERFIL))}</b>${PERFIL?.cedula ? `, C.I. N.º ${esc(PERFIL.cedula)},` : ""} completó el curso <b>${esc(C.curso)}</b>, aprobó los quizzes de los ${MODS.length} módulos, los casos de práctica y la evaluación final con <b>${S.quiz.final.mejor}%</b>.</p>
+    <p class="muted">Emitida el ${esc(fecha)} · Código de verificación: ${esc((USER.uid || "").slice(-8).toUpperCase())}</p>
+    ${MOSTRAR_PENDIENTES ? '<p class="muted">Constancia de prueba del borrador: el formato oficial y la firma están por definir.</p>' : ""}</div>
+    <div class="row noprint"><button class="btn" onclick="window.print()">🖨 Imprimir o guardar en PDF</button></div>`
+    : `<div class="card note">La constancia se habilita al completar todas las lecciones, aprobar los quizzes y casos, y aprobar la <a href="#/final">evaluación final</a>.</div>`}`;
+}
+
+/* ---------- recursos ---------- */
+function vRecursos() {
+  return `<h1>Recursos y glosario</h1><p class="sub">Material de consulta rápida para llevar a campo.</p>
+  <h2>✅ Lista de verificación de campo</h2><div class="card checklist">${Object.entries(D.checklist).map(([g, xs]) => `<h3>${esc(g)}</h3><ul>${xs.map(x => `<li><label class="chk2"><input type="checkbox"> ${esc(x)}</label></li>`).join("")}</ul>`).join("")}
+   <div class="row noprint"><button class="btn sec" onclick="window.print()">🖨 Imprimir la lista</button></div></div>
+  <h2>🔗 Enlaces</h2><div class="card"><ul class="res">
+   <li><span class="ico">📱</span><a target="_blank" rel="noopener" href="https://apps.apple.com/app/magicplan/id427424432">Magicplan en App Store (iPhone / iPad)</a></li>
+   <li><span class="ico">🤖</span><a target="_blank" rel="noopener" href="https://play.google.com/store/apps/details?id=com.sensopia.magicplan">Magicplan en Google Play (Android)</a></li>
+   <li><span class="ico">❓</span><a target="_blank" rel="noopener" href="https://help.magicplan.app/">Centro de ayuda de Magicplan</a></li>
+   <li><span class="ico">📋</span>Instrumento RUE oficial (PDF) ${conf(true)} <span class="muted">· el equipo técnico debe cargar el documento</span></li>
+   <li><span class="ico">📘</span>Manual del encuestador ${conf(true)} <span class="muted">· pendiente</span></li></ul></div>
+  <h2>🔤 Glosario</h2><div class="card"><input type="text" id="gq" placeholder="Buscar término…" aria-label="Buscar en el glosario"><dl id="gl">${D.glosario.map(g => `<div data-t="${esc((g.t + " " + g.d).toLowerCase())}"><dt>${esc(g.t)} ${conf(g.d.includes("⚠"))}</dt><dd>${esc(g.d.replace(/\s*⚠.*$/, ""))}</dd></div>`).join("")}</dl></div>`;
+}
+function bindRecursos() { $("#gq")?.addEventListener("input", e => { const q = e.target.value.toLowerCase(); $$("#gl > div").forEach(d => d.hidden = !d.dataset.t.includes(q)); }); }
+
+/* ---------- acceso, registro y cuenta ---------- */
+const DEPTOS = ["Asunción", "Concepción", "San Pedro", "Cordillera", "Guairá", "Caaguazú", "Caazapá", "Itapúa", "Misiones", "Paraguarí", "Alto Paraná", "Central", "Ñeembucú", "Amambay", "Canindeyú", "Presidente Hayes", "Boquerón", "Alto Paraguay"];
+const CONSENT = "Autorizo el tratamiento de mis datos personales con fines exclusivamente de capacitación y gestión del trabajo de campo (identificación, seguimiento de avance y constancia). Solo son visibles para mí y para la supervisión del proyecto, no se comparten con terceros y puedo pedir su corrección o eliminación.";
+const claveOk = c => c.length >= 8 && /[A-Za-z]/.test(c) && /\d/.test(c);
+const demoBanner = () => B.modo === "demo" ? `<div class="note" style="margin-bottom:1rem"><b>MODO DEMOSTRACIÓN.</b> El aula todavía no está conectada a un servidor: las cuentas y el avance se guardan solo en este navegador. Para ver el panel de supervisión, creá una cuenta con el correo <code>supervisor@demo.local</code>.</div>` : "";
+const inp = (id, label, v = "", ex = "", req = true) => `<div><label for="${id}">${label}${req ? " *" : ""}</label><input type="text" id="${id}" value="${esc(v)}" ${req ? "required" : ""} ${ex}></div>`;
+const sel = (id, label, opts, v = "", req = true) => `<div><label for="${id}">${label}${req ? " *" : ""}</label><select id="${id}" ${req ? "required" : ""}><option value="">Seleccioná…</option>${opts.map(o => `<option ${o === v ? "selected" : ""}>${esc(o)}</option>`).join("")}</select></div>`;
+function camposPerfil(p = {}, edit = false) {
+  return `<div class="form-grid">
+   ${inp("f_nombres", "Nombres", p.nombres, 'autocomplete="given-name"')}${inp("f_apellidos", "Apellidos", p.apellidos, 'autocomplete="family-name"')}
+   ${inp("f_cedula", "N.º de cédula (solo números)", p.cedula, `inputmode="numeric" pattern="[0-9]{4,10}" maxlength="10" ${edit ? "readonly" : ""}`)}
+   ${inp("f_telefono", "Teléfono / WhatsApp", p.telefono, 'inputmode="tel" autocomplete="tel"')}
+   ${sel("f_departamento", "Departamento asignado", DEPTOS, p.departamento)}${inp("f_equipo", "Equipo o zona de trabajo", p.equipo, "", false)}
+   ${inp("f_supervisor", "Supervisor/a", p.supervisor, "", false)}
+   ${sel("f_dispositivo", "Dispositivo que vas a usar en campo", ["iPhone / iPad con LiDAR", "iPhone / iPad sin LiDAR", "Android", "No sé"], p.dispositivo, false)}</div>`;
+}
+function leerPerfil() {
+  const v = id => ($("#" + id)?.value || "").trim();
+  const p = { nombres: v("f_nombres"), apellidos: v("f_apellidos"), cedula: v("f_cedula").replace(/[.\s]/g, ""), telefono: v("f_telefono"), departamento: v("f_departamento"), equipo: v("f_equipo"), supervisor: v("f_supervisor"), dispositivo: v("f_dispositivo") };
+  if (!p.nombres || !p.apellidos) return { error: "Completá tus nombres y apellidos." };
+  if (!/^\d{4,10}$/.test(p.cedula)) return { error: "La cédula debe tener solo números (4 a 10 dígitos)." };
+  if (!p.telefono || !p.departamento) return { error: "Completá teléfono y departamento." };
+  return { p };
+}
+const medidor = `<div class="muted" id="pwhint">Mínimo 8 caracteres, con letras y números.</div>`;
+function vAcceso() {
+  return `<div class="auth"><div class="brand-big"><span class="logo">RUE</span><div><h1 style="margin:0">Aula de encuestadores</h1><div class="muted">Magicplan · Instrumento RUE</div></div></div>${demoBanner()}
+  <div class="card"><h2 style="margin-top:0">Ingresar</h2>
+   <form id="lf"><label for="le">Correo electrónico</label><input type="email" id="le" required autocomplete="username"><label for="lp">Contraseña</label><input type="password" id="lp" required autocomplete="current-password">
+   <div class="row" style="margin-top:1rem"><button class="btn" type="submit">Ingresar</button><button class="btn sec" type="button" id="gb">Ingresar con Google</button></div></form>
+   <p style="margin:1rem 0 0"><a href="#" id="olv">¿Olvidaste tu contraseña?</a></p>
+   <form id="rf" hidden style="margin-top:.6rem"><label for="re">Te enviaremos un enlace para restablecerla</label><input type="email" id="re" required placeholder="tu correo registrado"><div class="row" style="margin-top:.6rem"><button class="btn sec" type="submit">Enviar enlace</button></div></form><div id="rmsg" class="muted" role="status"></div></div>
+  <div class="card"><b>¿Primera vez?</b> Creá tu cuenta con tus datos. <a class="btn" href="#/registro" style="margin-left:.5rem">Crear cuenta</a></div>
+  <div class="card"><b>¿Solo querés mirar?</b> Entrá como invitado para recorrer las lecciones. <a class="btn sec" href="#/invitado" style="margin-left:.5rem">👀 Entrar como invitado</a></div></div>`;
+}
+function bindAcceso() {
+  $("#lf").addEventListener("submit", async e => { e.preventDefault(); const b = e.submitter; b.disabled = true;
+    try { await B.ingresar($("#le").value.trim(), $("#lp").value); USER = B.actual(); await cargarSesion(); render(); } catch (er) { aviso(msgError(er), "bad"); } b.disabled = false; });
+  $("#gb").addEventListener("click", async () => { try { await B.ingresarGoogle(); } catch (er) { aviso(msgError(er), "bad"); } });
+  $("#olv").addEventListener("click", e => { e.preventDefault(); $("#rf").hidden = !$("#rf").hidden; $("#re").value = $("#le").value; });
+  $("#rf").addEventListener("submit", async e => { e.preventDefault();
+    try { const r = await B.recuperar($("#re").value.trim()); $("#rmsg").textContent = r.demo || "Si el correo está registrado, te enviamos un enlace. Revisá también la carpeta de spam."; }
+    catch (er) { aviso(msgError(er), "bad"); } });
+}
+function vRegistro() {
+  return `<div class="auth wide"><a href="#/acceso">← Volver a ingresar</a><h1>Crear cuenta</h1>${demoBanner()}
+  <p class="sub">Completá tus datos una sola vez. Con tu correo y contraseña vas a entrar desde el celular o la computadora.</p>
+  <form id="rg" class="card"><h2 style="margin-top:0">Tus datos</h2>${camposPerfil()}
+   <h2>Cuenta de acceso</h2><div class="form-grid"><div><label for="f_email">Correo electrónico *</label><input type="email" id="f_email" required autocomplete="email"></div><div></div>
+   <div><label for="f_clave">Contraseña *</label><input type="password" id="f_clave" required minlength="8" autocomplete="new-password">${medidor}</div>
+   <div><label for="f_clave2">Repetir contraseña *</label><input type="password" id="f_clave2" required autocomplete="new-password"></div></div>
+   <label class="chk"><input type="checkbox" id="f_ok" required> <span>${esc(CONSENT)}</span></label>
+   <div class="row" style="margin-top:1rem"><button class="btn" type="submit">Crear mi cuenta</button></div></form></div>`;
+}
+function bindRegistro() {
+  $("#f_clave").addEventListener("input", e => { $("#pwhint").style.color = claveOk(e.target.value) ? "var(--ok)" : ""; });
+  $("#rg").addEventListener("submit", async e => { e.preventDefault();
+    const r = leerPerfil(); if (r.error) return aviso(r.error, "bad");
+    const email = $("#f_email").value.trim().toLowerCase(), c = $("#f_clave").value;
+    if (!claveOk(c)) return aviso("La contraseña debe tener mínimo 8 caracteres, con letras y números.", "bad");
+    if (c !== $("#f_clave2").value) return aviso("Las contraseñas no coinciden.", "bad");
+    const b = e.submitter; b.disabled = true; ocupado = true;
+    try { const u = await B.registrar(email, c); await B.guardarPerfil(u.uid, { ...r.p, email, consentimiento: { fecha: new Date().toISOString(), version: "rue-v1" } }, true); aviso("¡Cuenta creada!"); }
+    catch (er) { aviso(msgError(er), "bad"); }
+    ocupado = false; b.disabled = false; USER = B.actual(); await cargarSesion(); location.hash = "#/"; render();
+  });
+}
+function vCompletar() {
+  return `<div class="auth wide"><h1>Completá tu registro</h1><p class="sub">Ingresaste como <b>${esc(USER.email)}</b>. Necesitamos tus datos (solo la primera vez).</p>${demoBanner()}
+  <form id="cf" class="card">${camposPerfil()}<label class="chk"><input type="checkbox" id="f_ok" required> <span>${esc(CONSENT)}</span></label>
+   <div class="row" style="margin-top:1rem"><button class="btn" type="submit">Guardar y entrar</button><button class="btn sec" type="button" id="out2">Salir</button></div></form></div>`;
+}
+function bindCompletar() {
+  $("#out2").addEventListener("click", salir);
+  $("#cf").addEventListener("submit", async e => { e.preventDefault(); const r = leerPerfil(); if (r.error) return aviso(r.error, "bad");
+    try { await B.guardarPerfil(USER.uid, { ...r.p, email: USER.email, consentimiento: { fecha: new Date().toISOString(), version: "rue-v1" } }, true); await cargarSesion(); location.hash = "#/"; render(); }
+    catch (er) { aviso(msgError(er), "bad"); } });
+}
+const necesitaVerificar = () => USER && USER.proveedor === "password" && !USER.emailVerified;
+function vVerificar() {
+  return `<div class="auth"><h1>Verificá tu correo</h1><div class="card"><p>Te enviamos un mensaje a <b>${esc(USER.email)}</b>. Abrí el enlace y luego presioná el botón. Si no lo ves, revisá spam.</p>
+  <div class="row"><button class="btn" id="vok">Ya verifiqué mi correo</button><button class="btn sec" id="vre">Reenviar correo</button><button class="btn sec" id="vout">Salir</button></div></div></div>`;
+}
+function bindVerificar() {
+  $("#vok").addEventListener("click", async () => { try { USER = await B.recargar(); if (USER.emailVerified) { await cargarSesion(); render(); } else aviso("Todavía no figura como verificado.", "bad"); } catch (er) { aviso(msgError(er), "bad"); } });
+  $("#vre").addEventListener("click", async () => { try { await B.reenviarVerificacion(); aviso("Correo reenviado."); } catch (er) { aviso(msgError(er), "bad"); } });
+  $("#vout").addEventListener("click", salir);
+}
+function vPerfil() {
+  if (PERFIL?.virtual) return `<h1>Mi cuenta</h1><div class="card">Sesión de supervisión: <b>${esc(USER.email)}</b>.<div class="row" style="margin-top:.8rem"><button class="btn sec" id="out3">Cerrar sesión</button></div></div>`;
+  return `<h1>Mi perfil</h1><p class="sub">Tu cuenta: <b>${esc(USER.email)}</b> · rol: <b>${ES_DOC ? "Supervisión" : "Encuestador/a"}</b></p>
+  <form id="pf" class="card">${camposPerfil(PERFIL, true)}<p class="muted">La cédula no se puede modificar; si hay un error, pedí la corrección a tu supervisor/a.</p>
+   <div class="row"><button class="btn" type="submit">Guardar cambios</button></div></form>
+  ${USER.proveedor === "password" ? `<h2>Cambiar contraseña</h2><form id="cp" class="card"><div class="form-grid"><div><label for="p0">Contraseña actual</label><input type="password" id="p0" required autocomplete="current-password"></div><div></div>
+   <div><label for="p1">Nueva contraseña</label><input type="password" id="p1" required minlength="8" autocomplete="new-password">${medidor}</div><div><label for="p2">Repetir nueva contraseña</label><input type="password" id="p2" required autocomplete="new-password"></div></div>
+   <div class="row" style="margin-top:1rem"><button class="btn" type="submit">Cambiar contraseña</button></div></form>` : ""}
+  <h2>Sesión</h2><div class="card row"><button class="btn sec" id="out3">Cerrar sesión</button></div>`;
+}
+function bindPerfil() {
+  $("#out3")?.addEventListener("click", salir);
+  $("#pf")?.addEventListener("submit", async e => { e.preventDefault(); const r = leerPerfil(); if (r.error) return aviso(r.error, "bad");
+    try { const { cedula, ...resto } = r.p; await B.guardarPerfil(USER.uid, resto, false); await cargarSesion(); aviso("Perfil actualizado ✔"); render(); } catch (er) { aviso(msgError(er), "bad"); } });
+  $("#p1")?.addEventListener("input", e => { $("#pwhint").style.color = claveOk(e.target.value) ? "var(--ok)" : ""; });
+  $("#cp")?.addEventListener("submit", async e => { e.preventDefault(); const n = $("#p1").value;
+    if (!claveOk(n)) return aviso("La nueva contraseña debe tener mínimo 8 caracteres, con letras y números.", "bad");
+    if (n !== $("#p2").value) return aviso("Las contraseñas nuevas no coinciden.", "bad");
+    try { await B.cambiarClave($("#p0").value, n); e.target.reset(); aviso("Contraseña actualizada ✔"); } catch (er) { aviso(msgError(er), "bad"); } });
+}
+async function salir() { flush(); await B.salir(); USER = null; PERFIL = null; ES_DOC = false; S = empty(); location.hash = "#/acceso"; render(); }
+
+/* ---------- panel de supervisión ---------- */
+let ALUMNOS = [], FILTRO = "";
+const estadoAlumno = a => { const st = { done: a.progreso.done || {}, quiz: a.progreso.quiz || {}, leccion: {} }; return { st, pct: progTotal(st), cert: certificado(st) }; };
+async function vDocente() {
+  if (!ES_DOC) return `<h1>Acceso restringido</h1><div class="card">Esta sección es solo para supervisión.</div>`;
+  try { ALUMNOS = (await B.listarAlumnos()).filter(a => a.uid !== USER.uid); } catch (e) { return `<h1>Panel de supervisión</h1><div class="card note">No se pudieron leer los datos: ${esc(msgError(e))}</div>`; }
+  ALUMNOS.sort((x, y) => (x.perfil.apellidos || "").localeCompare(y.perfil.apellidos || "", "es"));
+  const ests = ALUMNOS.map(estadoAlumno), n = ALUMNOS.length;
+  const prom = n ? ests.reduce((s, e) => s + e.pct, 0) / n : 0, certs = ests.filter(e => e.cert).length;
+  // Preguntas con más errores: ayudan a detectar qué hay que reforzar en la capacitación presencial.
+  let intentos = []; try { intentos = await B.listarIntentosQuiz(); } catch {}
+  const err = {}; intentos.forEach(t => (t.respuestas || []).forEach(r => { const k = r.pregunta; err[k] = err[k] || { n: 0, mal: 0 }; err[k].n++; if (!r.acierto) err[k].mal++; }));
+  const dificiles = Object.entries(err).filter(([, v]) => v.n >= 2).sort((a, b) => b[1].mal / b[1].n - a[1].mal / a[1].n).slice(0, 8);
+  const filas = ALUMNOS.map((a, i) => { const e = ests[i], p = a.perfil; return `<tr data-f="${esc((nombreCompleto(p) + " " + p.cedula + " " + p.departamento + " " + (p.equipo || "")).toLowerCase())}">
+    <td><b>${esc(p.apellidos)}, ${esc(p.nombres)}</b><div class="muted">${esc(p.email || "")}</div></td><td>${esc(p.departamento)}${p.equipo ? `<div class="muted">${esc(p.equipo)}</div>` : ""}</td><td>${esc(p.dispositivo || "–")}</td>
+    <td>${bar(e.pct)}<span class="muted">${Math.round(e.pct * 100)}%</span></td>
+    ${MODS.map(m => `<td class="c">${m.quizIds.length ? m.quizIds.filter(id => D.quizzes[id].tipo === "quiz").map(id => e.st.quiz[id] ? `<span class="${aprobado(id, e.st) ? "ok" : "bad"}">${e.st.quiz[id].mejor}</span>` : "–").join("") || `${m.quizIds.filter(id => aprobado(id, e.st)).length}/${m.quizIds.length}` : "–"}</td>`).join("")}
+    <td class="c">${e.st.quiz.final ? `<span class="${aprobado("final", e.st) ? "ok" : "bad"}">${e.st.quiz.final.mejor}</span>` : "–"}</td><td class="c">${e.cert ? "✅" : ""}</td></tr>`; }).join("");
+  return `<h1>🧑‍🏫 Panel de supervisión</h1><p class="sub">Avance de los encuestadores registrados. Los números de cada módulo son el mejor porcentaje del quiz (módulo ${N_CASOS}: casos aprobados).</p>
+  <div class="kpis"><div class="card"><div class="muted">Encuestadores registrados</div><div class="big">${n}</div></div>
+   <div class="card"><div class="muted">Avance promedio</div><div class="big">${Math.round(prom * 100)}%</div></div>
+   <div class="card"><div class="muted">Habilitados (con constancia)</div><div class="big">${certs}</div></div></div>
+  <div class="card"><div class="row" style="justify-content:space-between"><input type="text" id="dq" placeholder="Buscar por nombre, cédula, departamento o equipo…" style="flex:1;min-width:220px" value="${esc(FILTRO)}"><button class="btn sec" id="csv">⬇ Descargar CSV</button></div>
+   <div class="tw"><table class="tdoc"><thead><tr><th>Encuestador/a</th><th>Departamento</th><th>Dispositivo</th><th>Avance</th>${MODS.map(m => `<th class="c" title="${esc(m.titulo)}">M${m.n}</th>`).join("")}<th class="c">Final</th><th class="c">Const.</th></tr></thead><tbody id="dtb">${filas || `<tr><td colspan="${MODS.length + 6}" class="muted">Todavía no hay encuestadores registrados.</td></tr>`}</tbody></table></div></div>
+  <h2>Preguntas con más errores</h2><div class="card">${dificiles.length ? `<ol>${dificiles.map(([k, v]) => `<li>${esc(k)} <span class="muted">· ${Math.round(v.mal / v.n * 100)}% de error en ${v.n} respuestas</span></li>`).join("")}</ol><p class="muted" style="margin:0">Útil para decidir qué reforzar en la capacitación presencial.</p>` : '<span class="muted">Se mostrará cuando haya al menos dos respuestas por pregunta.</span>'}</div>`;
+}
+function bindDocente() {
+  const filtrar = () => { FILTRO = $("#dq").value.toLowerCase(); $$("#dtb tr[data-f]").forEach(r => r.hidden = !r.dataset.f.includes(FILTRO)); };
+  $("#dq")?.addEventListener("input", filtrar); if (FILTRO) filtrar();
+  $("#csv")?.addEventListener("click", () => {
+    const cab = ["apellidos", "nombres", "cedula", "email", "telefono", "departamento", "equipo", "supervisor", "dispositivo", "avance_pct", ...Object.keys(D.quizzes).map(id => "quiz_" + id), "final", "constancia"];
+    const csvq = v => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const filas = ALUMNOS.map(a => { const e = estadoAlumno(a), p = a.perfil; return [p.apellidos, p.nombres, p.cedula, p.email, p.telefono, p.departamento, p.equipo, p.supervisor, p.dispositivo, Math.round(e.pct * 100), ...Object.keys(D.quizzes).map(id => e.st.quiz[id]?.mejor ?? ""), e.st.quiz.final?.mejor ?? "", e.cert ? "si" : "no"].map(csvq).join(","); });
+    descargar(`avance_encuestadores_${new Date().toISOString().slice(0, 10)}.csv`, "﻿" + [cab.join(","), ...filas].join("\n"));
+  });
+}
+
+/* ---------- sesión y router ---------- */
+async function cargarSesion() {
+  PERFIL = null; ES_DOC = false; S = empty();
+  if (!USER) return;
+  try {
+    ES_DOC = await B.esDocente(USER);
+    PERFIL = await B.cargarPerfil(USER.uid);
+    if (PERFIL) { const pr = (await B.cargarProgreso(USER.uid)) || {}; S = { done: pr.done || {}, quiz: pr.quiz || {}, leccion: pr.leccion || {} }; }
+    else if (ES_DOC) PERFIL = { nombres: USER.displayName || USER.email, apellidos: "", cedula: "", virtual: true };
+  } catch (e) { aviso(msgError(e), "bad"); }
+}
+const vSoloRegistrados = () => `<h1>Solo para encuestadores registrados</h1><div class="card">Para responder quizzes, ver tu avance o la constancia necesitás una cuenta. <span class="row" style="margin-top:.6rem"><a class="btn" href="#/acceso">Ingresar</a><a class="btn sec" href="#/registro">Crear cuenta</a></span></div>`;
+let renderTk = 0;
+async function render() {
+  const tk = ++renderTk, ruta = (location.hash.replace(/^#/, "") || "/"), [, a, b] = ruta.split("/"), n = +b;
+  let html, bind = () => {}, crumb = "Inicio", guest = false;
+  if (USER && INV) setInv(false);
+  if (!USER && a === "invitado") { setInv(true); location.hash = "#/"; return; }
+  if (!USER && (a === "acceso" || a === "registro")) setInv(false);
+  syncSim();
+  const invitado = !USER && INV;
+  if (!USER && !invitado) { guest = true; if (a === "registro") { html = vRegistro(); bind = bindRegistro; crumb = "Crear cuenta"; } else { html = vAcceso(); bind = bindAcceso; crumb = "Ingresar"; } }
+  else if (necesitaVerificar()) { guest = true; html = vVerificar(); bind = bindVerificar; crumb = "Verificar correo"; }
+  else if (USER && !PERFIL) { guest = true; html = vCompletar(); bind = bindCompletar; crumb = "Completar registro"; }
+  else {
+    if (USER && (a === "acceso" || a === "registro")) { location.hash = "#/"; return; }
+    if (invitado && !RUTAS_INV.includes(a || "")) { html = vSoloRegistrados(); crumb = "Solo registrados"; }
+    else switch (a) {
+      case "modulo": html = vModulo(n); crumb = `Módulo ${n}`; bind = () => bindModulo(n); break;
+      case "casos": location.hash = "#/modulo/" + N_CASOS; return;
+      case "quiz": html = vQuiz(b); crumb = b === "final" ? "Evaluación final" : `Quiz ${b}`; bind = () => bindQuiz(b); break;
+      case "final": html = vFinal(); crumb = "Evaluación final"; break;
+      case "notas": html = vNotas(); crumb = "Mi avance"; break;
+      case "recursos": html = vRecursos(); crumb = "Recursos"; bind = bindRecursos; break;
+      case "simulador": html = await vSimulador(); crumb = "Simulador del RUE"; break;
+      case "perfil": html = vPerfil(); crumb = "Mi perfil"; bind = bindPerfil; break;
+      case "docente": html = await vDocente(); crumb = "Supervisión"; bind = bindDocente; break;
+      default: html = invitado ? vInicioInvitado() : vInicio();
+    }
+  }
+  if (tk !== renderTk) return;
+  document.body.classList.toggle("guest", guest);
+  $("#main").innerHTML = html; $("#crumb").textContent = `${C.curso} › ${crumb}`;
+  if (!guest) navHtml("/" + [a, b].filter(Boolean).join("/")); else $("#user").textContent = "";
+  $("#logout").hidden = !USER; bind(); afterRender();
+  document.title = `${crumb} · Aula de encuestadores`;
+  $("#side").classList.remove("open"); sincronizarMenu();
+}
+addEventListener("hashchange", () => { if (!location.hash.startsWith("#/quiz/")) Object.keys(QZ).forEach(k => delete QZ[k]); render(); window.scrollTo(0, 0); });
+$("#menu").addEventListener("click", () => { $("#side").classList.toggle("open"); sincronizarMenu(); });
+addEventListener("resize", sincronizarMenu);
+$("#main").addEventListener("click", e => {
+  const b = e.target.closest("[data-zoom]"); if (!b) return;
+  const lb = document.createElement("div"); lb.className = "lb"; lb.setAttribute("role", "dialog"); lb.setAttribute("aria-label", "Imagen ampliada");
+  lb.innerHTML = `<button type="button" class="lb-x" aria-label="Cerrar">✕</button><img src="${esc(b.dataset.zoom)}" alt="${esc(b.querySelector("img")?.alt)}">`;
+  const cerrar = () => { lb.remove(); document.removeEventListener("keydown", tecla); }, tecla = ev => { if (ev.key === "Escape") cerrar(); };
+  lb.addEventListener("click", ev => { if (ev.target === lb || ev.target.classList.contains("lb-x")) cerrar(); });
+  document.addEventListener("keydown", tecla); document.body.appendChild(lb); lb.querySelector(".lb-x").focus();
+});
+$("#logout").addEventListener("click", salir);
+
+initFx();
+B = await crearBackend(C);
+await B.listo;
+USER = B.actual(); await cargarSesion(); render();
+B.onAuth(async u => { if (ocupado || (u?.uid === USER?.uid && u?.uid)) return; USER = u; await cargarSesion(); render(); });
+window.__aula = { get usuario() { return USER; }, modo: B.modo };
+})();

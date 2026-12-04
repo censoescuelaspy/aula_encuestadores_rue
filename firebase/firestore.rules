@@ -1,0 +1,210 @@
+rules_version = '2';
+// Reglas de seguridad del aula virtual (Visualización de Datos · FACET-UNC)
+// - Cada estudiante lee/escribe solo SU perfil y SU progreso.
+// - Las calificaciones oficiales solo las escribe un docente (correo verificado y registrado en /docentes/{correo}).
+// - Las clases grabadas (/clases) las lee cualquier usuario con sesión y las escribe solo un docente.
+// - Un docente puede leer todos los perfiles, progresos y calificaciones.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signed() { return request.auth != null; }
+    function own(uid) { return signed() && request.auth.uid == uid; }
+    function matriculado(uid) {
+      return own(uid)
+        && exists(/databases/$(database)/documents/usuarios/$(uid))
+        && (!('matriculaActiva' in get(/databases/$(database)/documents/usuarios/$(uid)).data)
+          || get(/databases/$(database)/documents/usuarios/$(uid)).data.matriculaActiva == true);
+    }
+    function docente() {
+      return signed() && request.auth.token.email_verified == true
+        && exists(/databases/$(database)/documents/docentes/$(request.auth.token.email));
+    }
+    function perfilValido(d) {
+      return d.keys().hasAll(['nombres', 'apellidos', 'cedula', 'fechaNac', 'sexo', 'departamento', 'ciudad', 'email', 'consentimiento'])
+        && d.nombres is string && d.nombres.size() > 0 && d.nombres.size() <= 80
+        && d.apellidos is string && d.apellidos.size() > 0 && d.apellidos.size() <= 80
+        && d.cedula is string && d.cedula.matches('^[0-9]{4,10}$')
+        && d.email == request.auth.token.email
+        && d.consentimiento is map;
+    }
+    // Cada respuesta tiene solo esos 4 campos con su tipo (si falta alguno, la regla falla). No se limita el largo de los textos
+    // porque más comprobaciones por respuesta superan el límite de evaluación de Firestore con 15 respuestas.
+    function respuestaQuizValida(r) {
+      return r.keys().hasOnly(['pregunta', 'respuesta', 'correcta', 'acierto'])
+        && r.pregunta is string && r.respuesta is string && r.correcta is string && r.acierto is bool;
+    }
+    // Se agrupa en bloques para no superar el límite de profundidad de expresiones de las reglas.
+    function respuestas5(rs, d) {
+      return respuestaQuizValida(rs[d]) && respuestaQuizValida(rs[d + 1]) && respuestaQuizValida(rs[d + 2])
+        && respuestaQuizValida(rs[d + 3]) && respuestaQuizValida(rs[d + 4]);
+    }
+    function intentoValido(d, id) {
+      return d.keys().hasOnly(['id', 'uid', 'sesion', 'quizTitulo', 'fecha', 'pct', 'respuestas'])
+        && d.keys().hasAll(['id', 'uid', 'sesion', 'quizTitulo', 'fecha', 'pct', 'respuestas'])
+        && d.id == id && d.uid == request.auth.uid
+        && (d.sesion is int && d.sesion >= 1 && d.sesion <= 8)
+        && (d.quizTitulo is string && d.quizTitulo.size() <= 200)
+        && (d.fecha is string && d.fecha.size() <= 40)
+        && (d.pct is int && d.pct >= 0 && d.pct <= 100)
+        && d.respuestas is list
+        && (d.respuestas.size() == 5 || d.respuestas.size() == 10 || d.respuestas.size() == 15)
+        && respuestas5(d.respuestas, 0)
+        && (d.respuestas.size() == 5 || respuestas5(d.respuestas, 5))
+        && (d.respuestas.size() <= 10 || respuestas5(d.respuestas, 10));
+    }
+
+    match /usuarios/{uid} {
+      allow read: if own(uid) || docente();
+      allow create: if own(uid) && perfilValido(request.resource.data);
+      // la cédula no se puede cambiar (solo el docente puede corregirla)
+      allow update: if (matriculado(uid) && perfilValido(request.resource.data)
+        && request.resource.data.cedula == resource.data.cedula
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'nombres', 'apellidos', 'fechaNac', 'sexo', 'nacionalidad', 'departamento', 'ciudad',
+          'direccion', 'telefono', 'institucion', 'profesion', 'cohorte', 'avisosSemanales', 'actualizado'
+        ])) || docente();
+      allow delete: if false;
+    }
+
+    // Una cédula = una cuenta. Se crea en el mismo lote que el perfil.
+    match /cedulas/{cedula} {
+      allow create: if signed() && request.resource.data.keys().hasOnly(['uid'])
+        && request.resource.data.uid == request.auth.uid
+        && getAfter(/databases/$(database)/documents/usuarios/$(request.auth.uid)).data.cedula == cedula;
+      allow read, update, delete: if false;
+    }
+
+    match /progreso/{uid} {
+      allow read: if matriculado(uid) || docente();
+      allow write: if matriculado(uid) || (docente() && own(uid));
+    }
+
+    // La programación la controla el docente. El activador de Apps Script usa OAuth e IAM
+    // para registrar cada envío; el navegador nunca puede escribir ese registro.
+    match /seguimiento/configuracion {
+      allow get: if docente();
+      allow list, delete: if false;
+      allow create, update: if docente()
+        && request.resource.data.keys().hasOnly(['activo', 'fechaFin', 'actualizado'])
+        && request.resource.data.activo is bool
+        && request.resource.data.fechaFin is string
+        && request.resource.data.fechaFin.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && request.resource.data.actualizado == request.time;
+    }
+    match /seguimiento_envios/{id} {
+      allow get, list: if docente();
+      allow create, update, delete: if false;
+    }
+
+    // Cada intento conserva las respuestas por pregunta sin hacer crecer indefinidamente progreso/{uid}.
+    match /respuestas_quiz/{id} {
+      allow get: if docente() || (matriculado(request.auth.uid) && resource.data.uid == request.auth.uid);
+      allow list: if docente();
+      allow create: if matriculado(request.auth.uid) && intentoValido(request.resource.data, id);
+      // Repetir exactamente la misma escritura es idempotente; alterar respuestas guardadas no está permitido.
+      allow update: if matriculado(request.auth.uid) && resource.data.uid == request.auth.uid
+        && request.resource.data == resource.data;
+      allow delete: if false;
+    }
+
+    match /calificaciones/{uid} {
+      allow read: if matriculado(uid) || docente();
+      allow write: if docente();
+    }
+
+    // Clases grabadas: las leen los usuarios con sesión; solo el docente las crea o edita.
+    // "visible:false" oculta la clase en la interfaz (no es secreto: el control real de acceso es el del video en Drive/YouTube).
+    match /clases/{id} {
+      allow read: if docente() || matriculado(request.auth.uid);
+      allow create, update: if docente() && request.resource.data.keys().hasAll(['titulo', 'url', 'sesion', 'fecha'])
+        && request.resource.data.titulo is string && request.resource.data.titulo.size() <= 150
+        && request.resource.data.url is string && request.resource.data.url.matches('^https://.*');
+      allow delete: if docente();
+    }
+
+    // Foro del ejercicio S3: solo cuentas verificadas con perfil y docentes.
+    // Cada estudiante crea un tema; las respuestas son documentos independientes.
+    function foroMiembro() {
+      return signed() && request.auth.token.email_verified == true
+        && (docente() || matriculado(request.auth.uid));
+    }
+    function autorForo(d) {
+      return d.autor is string && d.autor.size() <= 161
+        && (docente() && d.autor == 'Docente'
+          || d.autor == get(/databases/$(database)/documents/usuarios/$(request.auth.uid)).data.nombres
+            + ' ' + get(/databases/$(database)/documents/usuarios/$(request.auth.uid)).data.apellidos);
+    }
+    match /foro_prensa/{id} {
+      allow get, list: if foroMiembro();
+      allow create: if foroMiembro()
+        && request.resource.data.keys().hasOnly(['uid', 'tipo', 'autor', 'caso', 'titulo', 'texto', 'parentId', 'creado'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.creado == request.time
+        && autorForo(request.resource.data)
+        && request.resource.data.texto is string
+        && request.resource.data.texto.size() >= 20 && request.resource.data.texto.size() <= 5000
+        && (request.resource.data.tipo == 'tema'
+          && id == request.auth.uid
+          && request.resource.data.keys().hasAll(['caso', 'titulo'])
+          && request.resource.data.caso in ['ultima_hora', 'abc_color', 'comparacion']
+          && request.resource.data.titulo is string
+          && request.resource.data.titulo.size() >= 8 && request.resource.data.titulo.size() <= 150
+          && !('parentId' in request.resource.data)
+          || request.resource.data.tipo == 'respuesta'
+          && request.resource.data.keys().hasAll(['parentId'])
+          && request.resource.data.parentId is string
+          && request.resource.data.parentId != id
+          && exists(/databases/$(database)/documents/foro_prensa/$(request.resource.data.parentId))
+          && get(/databases/$(database)/documents/foro_prensa/$(request.resource.data.parentId)).data.tipo == 'tema'
+          && !('caso' in request.resource.data) && !('titulo' in request.resource.data));
+      allow update: if false;
+      allow delete: if docente();
+    }
+
+    // Foros por unidad. La Unidad 3 conserva foro_prensa para preservar sus mensajes.
+    match /foros/{unidad}/mensajes/{id} {
+      allow get, list: if foroMiembro() && unidad in ['1', '2', '4', '5', '6', '7', '8'];
+      allow create: if foroMiembro()
+        && unidad in ['1', '2', '4', '5', '6', '7', '8']
+        && request.resource.data.keys().hasOnly(['uid', 'tipo', 'autor', 'titulo', 'texto', 'parentId', 'creado'])
+        && request.resource.data.keys().hasAll(['uid', 'tipo', 'autor', 'texto', 'creado'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.creado == request.time
+        && autorForo(request.resource.data)
+        && request.resource.data.texto is string
+        && request.resource.data.texto.size() >= 20 && request.resource.data.texto.size() <= 5000
+        && (request.resource.data.tipo == 'tema'
+          && id == request.auth.uid
+          && request.resource.data.keys().hasAll(['titulo'])
+          && request.resource.data.titulo is string
+          && request.resource.data.titulo.size() >= 8 && request.resource.data.titulo.size() <= 150
+          && !('parentId' in request.resource.data)
+          || request.resource.data.tipo == 'respuesta'
+          && request.resource.data.keys().hasAll(['parentId'])
+          && request.resource.data.parentId is string
+          && request.resource.data.parentId != id
+          && exists(/databases/$(database)/documents/foros/$(unidad)/mensajes/$(request.resource.data.parentId))
+          && get(/databases/$(database)/documents/foros/$(unidad)/mensajes/$(request.resource.data.parentId)).data.tipo == 'tema'
+          && !('titulo' in request.resource.data));
+      allow update: if false;
+      allow delete: if docente() && unidad in ['1', '2', '4', '5', '6', '7', '8'];
+    }
+
+    // Ajustes del aula: qué elementos ocultó o eliminó (papelera) el docente. Lo lee cualquiera (incluidos invitados sin cuenta); lo escribe solo un docente.
+    // Es un control de interfaz, no de seguridad (el contenido sigue en los archivos del sitio).
+    match /ajustes/{id} {
+      allow read: if true;   // público: también lo leen los invitados (solo contiene qué elementos están ocultos)
+      allow create, update: if docente() && id == 'visibilidad'
+        && request.resource.data.keys().hasOnly(['ocultos', 'eliminados', 'actualizado'])
+        && request.resource.data.ocultos is map && request.resource.data.ocultos.size() <= 400
+        && (!('eliminados' in request.resource.data) || (request.resource.data.eliminados is map && request.resource.data.eliminados.size() <= 400));
+      allow delete: if false;
+    }
+
+    // Lista de docentes: se administra solo desde la consola de Firebase.
+    match /docentes/{email} {
+      allow get: if signed() && request.auth.token.email == email;
+      allow list, write: if false;
+    }
+  }
+}

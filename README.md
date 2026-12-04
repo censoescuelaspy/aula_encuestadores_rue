@@ -1,0 +1,41 @@
+# Aula de encuestadores · Magicplan y RUE
+
+Aula virtual para que los encuestadores del Relevamiento de Infraestructura Educativa aprendan a usar **Magicplan**, a cargar el cuestionario en el **RUE** (Registro Único del Estudiante, módulo «Relevamiento de Infraestructura») y a operar la **app web CIALPA**. Incluye un **simulador del RUE** para practicar la carga con escuelas ficticias.
+
+Es un duplicado adaptado del aula del curso de Visualización de Datos (FACET-UNC): misma capa de cuentas (Firebase o modo demo), mismos estilos; contenido y vistas nuevos. El contenido del RUE sale del *Manual del Encuestador CIALPA* y de sus capturas de pantalla.
+
+> **Estado: borrador para ensayo.** Lo marcado con **⚠ A confirmar** (en el aula) y la lista de **supuestos** (en el simulador) debe validarse con el equipo técnico.
+
+- Aula: `https://censoescuelaspy.github.io/aula_encuestadores_rue/aula/`
+- Simulador: `https://censoescuelaspy.github.io/aula_encuestadores_rue/simulador/`
+
+## Qué incluye
+- **11 módulos** con lección paso a paso (pensada para el celular), actividades y quiz:
+  1 Bienvenida y herramientas · 2–5 Magicplan · 6–9 Cuestionario RUE (acceso y General; servicios y electricidad; bloques, recreación y aulas; dependencias, sanitarios y cierre) · 10 App web CIALPA · 11 Casos de campo y simulacro.
+- **10 quizzes** (53 preguntas) y **6 casos de campo** con planos (14 preguntas). Se aprueba con 80 %, reintentos ilimitados.
+- **Evaluación final** de 20 preguntas sorteadas del banco y **constancia** imprimible.
+- **Simulador del RUE** (`simulador/`): acceso con CAPTCHA, tabla del establecimiento, «Fiscalizaciones» con los 10 módulos en acordeón, registros repetibles (Agregar Bloque-Planta, Área de Recreación, Aula, Dependencia, Laboratorio, Taller, Sanitario), saltos según las respuestas, campos obligatorios, «Guardar Datos», «Editar» y «Eliminar». Tres ejercicios con ficha de campo y corrección automática, más un modo libre. Los ejercicios aprobados se marcan solos en el módulo 11.
+- **Panel de supervisión**: avance por encuestador, resultados por módulo, preguntas con más errores y CSV.
+- **Recursos**: lista de verificación de campo imprimible y glosario.
+- **Modo demo** (sin Firebase): todo queda en el navegador. Para entrar como supervisor, creá una cuenta con `supervisor@demo.local`.
+
+## Cómo probarlo localmente
+`python tools/build_aula.py` y serví la carpeta `site/` (por ejemplo `python -m http.server -d site`); abrí `http://localhost:8000/aula/`.
+Para una vista de un solo archivo del aula: `python tools/build_preview.py` (genera `site/aula_preview.html`).
+
+## Cómo editar
+- Aula: todo el texto está en `aula/contenido.py`. Después de editar, `python tools/build_aula.py`.
+- Simulador: pantallas, preguntas, saltos y ejercicios en `simulador/sim_datos.js` (cada pregunta con `sup: true` es un supuesto). El motor está en `simulador/sim.js`.
+- Para ocultar las etiquetas «A confirmar» cuando el contenido esté validado: `"mostrar_pendientes": false` en `aula/config.json`.
+
+## Para pasar a producción
+1. Crear un proyecto Firebase propio y pegar sus credenciales web en `aula/config.json` (hoy está en modo demo).
+2. Publicar `firebase/firestore.rules` y cargar los correos de supervisión en la colección `docentes`.
+3. GitHub Pages ya publica `site/` con `.github/workflows/pages.yml` en cada push a `main`.
+
+## Preguntas abiertas
+1. Capturas de las pantallas de **Servicios** y **Electricidad** del RUE (el simulador las reconstruye desde las tablas del manual).
+2. Unidades de **Sanitarios**: la pantalla dice «Largo (m)» y el manual pide centímetros. ¿Cuál vale?
+3. Preguntas que aparecen al responder «Si» (cantidades, defectos de techo y pared con m2) y la ventana para agregar registros: confirmar textos.
+4. El manual es «de uso interno»: confirmar que se pueden publicar sus capturas en un repositorio público.
+5. Índice Magicplan en CIALPA, convenciones de nombres de proyectos y protocolo de fotos.

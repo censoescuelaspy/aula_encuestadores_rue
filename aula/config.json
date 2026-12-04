@@ -1,0 +1,15 @@
+{
+  "curso": "Aula de encuestadores · Magicplan y RUE",
+  "programa": "Relevamiento de locales escolares · MEC Paraguay",
+  "edicion": "Borrador 2026",
+  "firebase": {
+    "apiKey": "",
+    "authDomain": "",
+    "projectId": "",
+    "appId": ""
+  },
+  "demo": {
+    "docentes": ["supervisor@demo.local"]
+  },
+  "contacto_supervisor": ""
+}

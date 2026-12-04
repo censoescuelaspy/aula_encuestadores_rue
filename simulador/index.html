@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Simulador de carga del RUE · práctica</title>
+<link rel="stylesheet" href="sim.css">
+</head>
+<body>
+<div id="practica" role="region" aria-label="Barra del simulador">
+  <span class="pr-tag">SIMULADOR DE PRÁCTICA</span>
+  <span class="pr-txt">No es el sistema oficial del MEC. Nada de lo que cargues se envía a ningún lado.</span>
+  <span class="pr-ej" id="prEj"></span>
+  <span class="pr-btns">
+    <button type="button" id="bFicha" hidden>📋 <span class="lt">Ficha de campo</span><span class="st">Ficha</span></button>
+    <button type="button" id="bAyuda" aria-pressed="true" aria-label="Ayudas">💡<span class="lt"> Ayudas</span></button>
+    <button type="button" id="bFin" hidden>✔ <span class="lt">Finalizar y corregir</span><span class="st">Corregir</span></button>
+    <button type="button" id="bMenu" aria-label="Opciones">☰<span class="lt"> Opciones</span></button>
+  </span>
+</div>
+<main id="root"></main>
+<aside id="ficha" hidden aria-label="Ficha de campo del ejercicio"></aside>
+<div id="modal" hidden></div>
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="sim_datos.js"></script>
+<script src="sim.js"></script>
+</body>
+</html>
