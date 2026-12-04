@@ -24,6 +24,10 @@ def paso(t, txt, tip="", alerta="", captura="", confirmar=False, img=None):
     return dict(t=t, txt=txt, tip=tip, alerta=alerta, captura=captura, confirmar=confirmar,
                 img=[{"src": f"media/rue/{n:02d}.webp", "alt": a} for n, a in (img or [])])
 
+def video(id, titulo, canal, nota=""):
+    """Video de YouTube verificado: existe, está en español y permite incrustarse."""
+    return dict(id=id, titulo=titulo, canal=canal, nota=nota)
+
 def act(id, titulo, desc="", tipo="check"):
     return dict(id=id, titulo=titulo, desc=desc, tipo=tipo)
 
@@ -74,6 +78,7 @@ MODULOS = [
                act("m1_cred", "Tengo mis credenciales de RUE y de CIALPA")]),
 
  dict(n=2, bloque="Magicplan", titulo="Magicplan I: instalación, cuenta y primer proyecto", corto="Magicplan: primeros pasos",
+  videos=[video("ACEgYO8hroY", "TUTORIAL - Planos de planta con MagicPlan", "Vladimir Parra Mamani", "Recorrido general: crear un proyecto y armar un plano de planta.")],
   duracion="45 min",
   resumen="Instalar la app, ingresar con la cuenta del equipo, conocer la pantalla principal y crear el proyecto del local con su código.",
   objetivos=["Instalar Magicplan e iniciar sesión con la cuenta asignada por el proyecto.",
@@ -112,6 +117,8 @@ MODULOS = [
                act("m2_proy", "Creé un proyecto de práctica llamado PRACTICA – Mi casa", "Lo vas a usar en los módulos 3 a 5.", "practica")]),
 
  dict(n=3, bloque="Magicplan", titulo="Magicplan II: dibujar los ambientes", corto="Magicplan: dibujar ambientes",
+  videos=[video("JV6xFfVcvpg", "Cómo medir una habitación con la App MagicPlan", "Kybalion Deco", "Video corto (cerca de 1 minuto): medir un ambiente con la app."),
+          video("Dvy3t71HALs", "Diseñando con Magicplan desde cero (parte 1)", "May Vlogs", "Dibujo de una casa desde cero en iPad. Mirá cómo se arman y unen los ambientes; la parte de diseño y muebles no hace falta para el relevamiento.")],
   duracion="1 h 30 min",
   resumen="Tres formas de crear un ambiente (escanear, dibujar y medir), cómo unir ambientes y cómo controlar las medidas.",
   objetivos=["Crear un ambiente escaneando con la cámara o el sensor LiDAR.",

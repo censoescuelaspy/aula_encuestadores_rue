@@ -300,3 +300,10 @@ section.vz{margin:0}section.vz.vz-ed{padding-top:2px}
 .lec-img img{width:100%;height:auto;display:block;max-height:260px;object-fit:cover;object-position:top}
 .lec-img:focus-visible{outline:3px solid var(--ac);outline-offset:2px}.lec-imgs figcaption{font-size:.8rem;margin-top:.25rem}
 .lec-imgs~*{} .lb img[src*="media/rue"],.lb img[src^="data:image/webp"]{width:min(900px,100%)}
+
+.videos{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:.9rem}
+.video{margin:0;padding:.6rem}
+.vid-facade,.vid-frame{display:block;width:100%;aspect-ratio:16/9;border:0;border-radius:8px;background:#000;position:relative;overflow:hidden;padding:0;cursor:pointer}
+.vid-facade img{width:100%;height:100%;object-fit:cover;opacity:.85}
+.vid-play{position:absolute;inset:0;margin:auto;width:64px;height:44px;border-radius:12px;background:#d00;color:#fff;font-size:22px;display:flex;align-items:center;justify-content:center}
+.video figcaption{margin-top:.5rem;font-size:.92rem}

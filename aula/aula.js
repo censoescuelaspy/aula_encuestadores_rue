@@ -164,6 +164,9 @@ function vModulo(n) {
   <h1>${esc(m.titulo)}</h1><p class="sub">${esc(m.resumen)}</p>
   ${USER ? `<div id="prog_mod">${bar(p.pct, p.pct >= 1 ? "ok" : "")}<span class="muted">${p.done}/${p.items} completado</span></div>` : ""}
   <h2>🎯 Al terminar vas a poder…</h2><div class="card"><ul style="margin:0;padding-left:1.2rem">${m.objetivos.map(o => `<li>${esc(o)}</li>`).join("")}</ul></div>
+  ${(m.videos || []).length ? `<h2>🎬 Videos</h2><div class="videos">${m.videos.map(v => `<figure class="video card"><button type="button" class="vid-facade" data-yt="${esc(v.id)}" aria-label="Reproducir: ${esc(v.titulo)}"><img src="https://i.ytimg.com/vi/${esc(v.id)}/hqdefault.jpg" alt="" loading="lazy"><span class="vid-play">▶</span></button>
+    <figcaption><b>${esc(v.titulo)}</b><span class="muted"> · ${esc(v.canal)} · <a href="https://www.youtube.com/watch?v=${esc(v.id)}" target="_blank" rel="noopener">ver en YouTube</a></span>${v.nota ? `<div class="muted">${esc(v.nota)}</div>` : ""}</figcaption></figure>`).join("")}</div>
+    <p class="muted" style="font-size:.85rem">Videos de terceros: la interfaz puede verse algo distinta de la versión que uses. Si hay diferencias, seguí la lección.</p>` : ""}
   <h2>📖 Lección paso a paso</h2>
   <div class="card lec" id="lec" tabindex="0" aria-label="Lección. Usá las flechas del teclado para avanzar.">
     <div class="lec-dots" role="tablist">${m.pasos.map((x, j) => `<button type="button" class="lec-dot ${j === i ? "on" : ""} ${j < i ? "visto" : ""}" data-paso="${j}" aria-label="Paso ${j + 1}: ${esc(x.t)}" title="${esc(x.t)}"></button>`).join("")}</div>
@@ -517,6 +520,8 @@ addEventListener("hashchange", () => { if (!location.hash.startsWith("#/quiz/"))
 $("#menu").addEventListener("click", () => { $("#side").classList.toggle("open"); sincronizarMenu(); });
 addEventListener("resize", sincronizarMenu);
 $("#main").addEventListener("click", e => {
+  const yt = e.target.closest("[data-yt]");
+  if (yt) { const f = document.createElement("iframe"); f.src = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(yt.dataset.yt)}?autoplay=1&rel=0`; f.title = yt.getAttribute("aria-label"); f.allow = "accelerometer; autoplay; encrypted-media; gyroscope; picture-in-picture; fullscreen"; f.allowFullscreen = true; f.className = "vid-frame"; yt.replaceWith(f); return; }
   const b = e.target.closest("[data-zoom]"); if (!b) return;
   const lb = document.createElement("div"); lb.className = "lb"; lb.setAttribute("role", "dialog"); lb.setAttribute("aria-label", "Imagen ampliada");
   lb.innerHTML = `<button type="button" class="lb-x" aria-label="Cerrar">✕</button><img src="${esc(b.dataset.zoom)}" alt="${esc(b.querySelector("img")?.alt)}">`;
