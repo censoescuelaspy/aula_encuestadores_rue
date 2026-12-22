@@ -7,7 +7,13 @@ const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? "").replace(/[&<>"']/g, m => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
 const clon = o => JSON.parse(JSON.stringify(o ?? {}));
-const UMBRAL = 80, KRES = "rue_sim_resultados", DOC = "1234567", PASS = "practica";
+// El enlace del aula entrega una asociación de un solo uso por pestaña.
+const cuenta = sessionStorage.getItem("rue_sim_enlace")
+  || (history.state?.rueCuenta === sessionStorage.getItem("rue_sim_actual") && history.state?.rueCuenta)
+  || "invitado";
+history.replaceState({ rueCuenta: cuenta }, "");
+sessionStorage.removeItem("rue_sim_enlace");
+const UMBRAL = 80, KRES = "rue_sim_v2:" + cuenta, DOC = "1234567", PASS = "practica";
 const MOD = Object.fromEntries(MODULOS.map(m => [m.id, m]));
 const PLANTAS = ["Planta baja", "Piso 1", "Piso 2", "Piso 3"];
 const NOMBRE_DEF = { aula: "Aula", sanitario: "Sanitario", laboratorio: "Laboratorio", taller: "Taller", dependencia: "" };
@@ -20,7 +26,7 @@ const params = new URLSearchParams(location.search);
 const EJ_ID = params.get("ej") || "";
 const LIBRE = EJ_ID === "libre";
 const EJ = LIBRE ? { ...EJERCICIOS[0], id: "libre", titulo: "Modo libre", ficha: null, esperado: null } : EJERCICIOS.find(e => e.id === EJ_ID);
-const KST = "rue_sim_estado_" + (EJ?.id || "x");
+const KST = KRES + ":estado:" + (EJ?.id || "x");
 const nuevoEstado = () => ({ logged: false, forms: {}, regs: Object.fromEntries(MODULOS.filter(m => m.ty === "rep").map(m => [m.id, []])), sec: 0 });
 let ST = EJ ? Object.assign(nuevoEstado(), leer(KST, {})) : nuevoEstado();
 const UI = { abierto: false, mod: null, reg: null, errs: {}, alerta: {}, ayudas: leer("rue_sim_ayudas", true), ayAbierta: {} };
@@ -358,11 +364,16 @@ function corregir() {
 }
 function finalizar() {
   if (LIBRE) { toast("El modo libre no tiene corrección. Elegí un ejercicio para practicar con nota."); return; }
+  if (cuenta !== "invitado" && cuenta !== sessionStorage.getItem("rue_sim_actual")) {
+    return toast("Cambió la sesión. Volvé al aula e ingresá otra vez.");
+  }
   const R = corregir(), res = leer(KRES, {}), prev = res[EJ.id] || { mejor: 0, intentos: 0 };
   res[EJ.id] = { mejor: Math.max(prev.mejor, R.pct), ultimo: R.pct, intentos: prev.intentos + 1, fecha: new Date().toISOString() };
-  escribir(KRES, res);
+  try { localStorage.setItem(KRES, JSON.stringify(res)); }
+  catch { return toast("No se guardó el intento. Revisá el almacenamiento y reintentá."); }
   const malas = R.filas.filter(f => !f.ok), aprobado = R.pct >= UMBRAL;
   dialogo("Resultado del ejercicio", `
+    <p>${cuenta === "invitado" ? "Práctica sin cuenta. Iniciá el ejercicio desde el aula para registrar tu nota." : "Volvé al aula para incorporar esta nota a tu avance."}</p>
     <div class="res-score ${aprobado ? "ok" : "mal"}">${R.pct} %</div>
     <div>${aprobado ? "✅ ¡Aprobado! Cargaste el relevamiento correctamente." : `Todavía no alcanza el ${UMBRAL} %. Revisá los errores, corregí y volvé a finalizar.`}
       Mejor resultado: <b>${res[EJ.id].mejor} %</b> · intento ${res[EJ.id].intentos}.</div>
@@ -468,6 +479,10 @@ $("#bFicha").addEventListener("click", () => { const f = $("#ficha"); if (f.hidd
 $("#bFin").addEventListener("click", finalizar);
 $("#bMenu").addEventListener("click", menuOpciones);
 
+document.addEventListener("click", e => {
+  if (e.target.closest('a[href^="?ej="], a[href="./"]') && cuenta === sessionStorage.getItem("rue_sim_actual"))
+    sessionStorage.setItem("rue_sim_enlace", cuenta);
+});
 if (EJ_ID && !EJ) { location.replace("./"); return; }
 /* Precarga del GPS cuando el ejercicio lo indica (el sistema trae las coordenadas). */
 if (EJ?.escuela.gps && !form("general").draft.coord) form("general").draft.coord = { lat: String(EJ.escuela.gps[0]), lon: String(EJ.escuela.gps[1]) };

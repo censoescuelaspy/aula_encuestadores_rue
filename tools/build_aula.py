@@ -24,7 +24,7 @@ data = {"config": cfg, "modulos": modulos, "quizzes": quizzes, "umbral": c.UMBRA
         "final": {"titulo": c.FINAL[0], "n": c.FINAL[1]},
         "glosario": [{"t": a, "d": b} for a, b in c.GLOSARIO], "checklist": c.CHECKLIST}
 (SITE / "data.js").write_text("window.CURSO=" + json.dumps(data, ensure_ascii=False) + ";", encoding="utf-8")
-for f in ("index.html", "aula.css", "aula.js", "backend.js", "fx.js", "fxbg.js"):
+for f in ("index.html", "aula.css", "aula.js", "avance.mjs", "backend.js", "fx.js", "fxbg.js"):
     shutil.copy(RAIZ / "aula" / f, SITE / f)
 shutil.copytree(RAIZ / "aula" / "vendor", SITE / "vendor", dirs_exist_ok=True)
 shutil.copytree(RAIZ / "aula" / "media", SITE / "media", dirs_exist_ok=True)
@@ -32,7 +32,7 @@ shutil.copytree(RAIZ / "aula" / "media", SITE / "media", dirs_exist_ok=True)
 # Pages guarda archivos en caché: cada referencia apunta a la versión del archivo copiado.
 version = lambda n: hashlib.sha256((SITE / n).read_bytes()).hexdigest()[:12]
 js = (SITE / "aula.js").read_text(encoding="utf-8")
-for n in ("backend.js", "fx.js"):
+for n in ("avance.mjs", "backend.js", "fx.js"):
     js = js.replace(f'"./{n}"', f'"./{n}?v={version(n)}"')
 (SITE / "aula.js").write_text(js, encoding="utf-8")
 html = (SITE / "index.html").read_text(encoding="utf-8")

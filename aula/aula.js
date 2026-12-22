@@ -1,6 +1,7 @@
 /* Aula de encuestadores · Magicplan e instrumento RUE.
    Derivada del aula virtual del curso de Visualización de Datos (FACET-UNC): misma capa de datos (backend.js),
    mismos estilos y efectos; vistas adaptadas a lecciones paso a paso, quizzes, casos de práctica y constancia. */
+import { seguimiento } from "./avance.mjs";
 import { crearBackend, msgError } from "./backend.js";
 import { heroHtml, afterRender, initFx } from "./fx.js";
 (async () => {
@@ -11,15 +12,19 @@ const MOSTRAR_PENDIENTES = C.mostrar_pendientes !== false;
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? "").replace(/[&<>"']/g, m => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
-const empty = () => ({ done: {}, quiz: {}, leccion: {} });
+const empty = () => ({ done: {}, quiz: {}, leccion: {}, sim: {} });
 let S = empty(), USER = null, PERFIL = null, ES_DOC = false, ocupado = false, B;
 const KINV = "rue_invitado", RUTAS_INV = ["", "modulo", "recursos", "casos", "simulador"];
 let INV = false; try { INV = sessionStorage.getItem(KINV) === "1"; } catch {}
 const setInv = v => { INV = !!v; try { v ? sessionStorage.setItem(KINV, "1") : sessionStorage.removeItem(KINV); } catch {} };
 let tmr;
 const persist = () => { if (!USER || !PERFIL) return; clearTimeout(tmr); tmr = setTimeout(flush, 400); };
-const flush = () => { clearTimeout(tmr); if (USER && PERFIL) B.guardarProgreso(USER.uid, { done: S.done, quiz: S.quiz, leccion: S.leccion }).catch(e => aviso(msgError(e), "bad")); };
-addEventListener("pagehide", flush);
+const flush = () => {
+  clearTimeout(tmr); tmr = null;
+  if (USER?.emailVerified && PERFIL && !PERFIL.virtual)
+    return B.guardarProgreso(USER.uid, S).catch(e => aviso("No se guardó el avance: " + msgError(e), "bad"));
+};
+addEventListener("pagehide", () => { if (tmr) flush(); });
 function aviso(msg, tipo = "ok") { const t = $("#toast"); t.textContent = msg; t.className = "show " + tipo; clearTimeout(aviso.t); aviso.t = setTimeout(() => t.className = "", 4500); }
 const nombreCompleto = p => `${p?.nombres || ""} ${p?.apellidos || ""}`.trim();
 const slug = s => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^A-Za-z0-9]+/g, "_").replace(/^_|_$/g, "");
@@ -33,13 +38,17 @@ const N_CASOS = MODS.find(m => m.bloque === "Práctica")?.n;
 /* ---------- avance ---------- */
 const aprobado = (id, st = S) => (st.quiz[id]?.mejor ?? -1) >= UMBRAL;
 function progMod(m, st = S) {
-  const items = 1 + m.actividades.length + m.quizIds.length;
-  const done = (st.done["lec_" + m.n] ? 1 : 0) + m.actividades.filter(a => st.done[a.id]).length + m.quizIds.filter(id => aprobado(id, st)).length;
+  const obligatorias = m.actividades.filter(a => a.tipo === "sim" || a.id === "m11_sim");
+  const items = 1 + obligatorias.length + m.quizIds.length;
+  const done = (st.done["lec_" + m.n] ? 1 : 0) + obligatorias.filter(a => st.done[a.id]).length + m.quizIds.filter(id => aprobado(id, st)).length;
   return { done, items, pct: done / items };
 }
-const progTotal = (st = S) => { let d = 0, i = 0; MODS.forEach(m => { const p = progMod(m, st); d += p.done; i += p.items; }); return i ? d / i : 0; };
-const requisitos = (st = S) => MODS.flatMap(m => [{ ok: !!st.done["lec_" + m.n], t: `Lección del módulo ${m.n}` }, ...m.quizIds.map(id => ({ ok: aprobado(id, st), t: D.quizzes[id].tipo === "caso" ? D.quizzes[id].titulo : `Quiz del módulo ${m.n}` }))]);
-const certificado = (st = S) => requisitos(st).every(r => r.ok) && aprobado("final", st);
+const progTotal = (st = S) => 1 - control.pendientes(st).length / (control.requisitos(st).length + 1);
+const control = seguimiento(D);
+const requisitos = (st = S) => control.requisitos(st);
+const certificado = (st = S) => control.pendientes(st).length === 0;
+const pendientes = st => control.pendientes(st).join("; ");
+const simResumen = st => control.ids.map(id => id.toUpperCase() + ": " + (st.sim?.[id] ? st.sim[id].mejor + "%" : "sin intento")).join(" · ");
 function descargar(nombre, texto, mime = "text/csv") {
   const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([texto], { type: mime + ";charset=utf-8" })); a.download = nombre;
   document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
@@ -47,16 +56,25 @@ function descargar(nombre, texto, mime = "text/csv") {
 
 /* ---------- simulador del RUE (página aparte, resultados en este navegador) ---------- */
 const SIM_URL = "../simulador/";
-const simRes = () => { try { return JSON.parse(localStorage.getItem("rue_sim_resultados")) || {}; } catch { return {}; } };
+const simRes = () => S.sim;
 function syncSim() {
-  if (!USER || !PERFIL) return;
-  const r = simRes(); let cambio = false;
-  MODS.forEach(m => m.actividades.filter(a => a.tipo === "sim").forEach(a => {
-    const ej = a.id.replace(/^sim_/, "");
-    if ((r[ej]?.mejor ?? 0) >= UMBRAL && !S.done[a.id]) { S.done[a.id] = true; cambio = true; }
-  }));
-  if (cambio) persist();
+  const cuenta = USER?.emailVerified && PERFIL && !PERFIL.virtual ? B.modo + ":" + USER.uid : "invitado";
+  try {
+    sessionStorage.setItem("rue_sim_actual", cuenta);
+    sessionStorage.removeItem("rue_sim_enlace");
+    if (cuenta === "invitado") return;
+    const key = "rue_sim_v2:" + cuenta;
+    const local = JSON.parse(localStorage.getItem(key) || "{}");
+    if (control.fusionar(S, local)) flush();
+    localStorage.setItem(key, JSON.stringify(S.sim));
+  } catch { aviso("No se pudo sincronizar el simulador en este navegador.", "bad"); }
 }
+document.addEventListener("click", ev => {
+  if (!ev.target.closest('a[href^="../simulador/"]')) return;
+  if (tmr) flush();
+  sessionStorage.setItem("rue_sim_enlace", sessionStorage.getItem("rue_sim_actual") || "invitado");
+});
+addEventListener("pageshow", ev => { if (ev.persisted) location.reload(); });
 function cargarSimDatos() {
   if (window.RUE_SIM) return Promise.resolve(window.RUE_SIM);
   return new Promise(ok => { const sc = document.createElement("script"); sc.src = SIM_URL + "sim_datos.js"; sc.onload = () => ok(window.RUE_SIM || null); sc.onerror = () => ok(null); document.head.appendChild(sc); });
@@ -65,13 +83,13 @@ async function vSimulador() {
   const SIM = await cargarSimDatos(), r = simRes();
   const tarjetas = SIM ? SIM.EJERCICIOS.map(e => { const x = r[e.id];
     return `<div class="card"><span class="tag">${esc(e.nivel)}</span><h3 style="margin:.4rem 0 .2rem">${esc(e.titulo)}</h3><p class="muted" style="margin:0 0 .5rem">${esc(e.resumen)}</p>
-      <div class="muted">${x ? `Mejor resultado: <b>${x.mejor} %</b> ${x.mejor >= UMBRAL ? "✅" : ""} · ${x.intentos} intento(s)` : "Sin intentos en este dispositivo"}</div>
+      <div class="muted">${x ? `Mejor resultado: <b>${x.mejor} %</b> ${x.mejor >= UMBRAL ? "✅" : ""} · ${x.intentos} intento(s)` : "Sin intentos"}</div>
       <a class="btn sm" style="margin-top:.6rem" href="${SIM_URL}?ej=${esc(e.id)}">Abrir ejercicio</a></div>`; }).join("")
     : `<div class="card">No se pudo cargar la lista de ejercicios. <a href="${SIM_URL}">Abrí el simulador</a>.</div>`;
   return `<h1>🖥️ Simulador del RUE</h1>
   <p class="sub">Una copia de práctica de las pantallas del RUE para ensayar la carga del Relevamiento de Infraestructura antes de salir a campo.</p>
   <div class="card note"><b>Cómo funciona.</b> Cada ejercicio trae una <b>ficha de campo</b> de una escuela ficticia. Ingresás con el usuario de práctica, cargás los datos como en el sistema real, guardás cada módulo y pedís la corrección. Con ${UMBRAL} % o más el ejercicio queda aprobado y se marca solo en el módulo ${N_CASOS}.
-  <div class="muted" style="margin-top:.4rem">Los resultados se guardan en este dispositivo. Si cambiás de celular o computadora, se empieza de cero.</div></div>
+  <div class="muted" style="margin-top:.4rem">${!USER ? "Práctica sin cuenta: no acredita avance." : "Volvé al aula después de cada ejercicio para registrar la nota. " + (B.modo === "demo" ? "Solo en este navegador, no hay seguimiento remoto." : "Esperá a sincronizar antes de cambiar de dispositivo.")}</div></div>
   <div class="grid">${tarjetas}
     <div class="card"><span class="tag">Sin nota</span><h3 style="margin:.4rem 0 .2rem">Modo libre</h3><p class="muted" style="margin:0 0 .5rem">Recorré todas las pantallas para conocerlas, sin ficha ni corrección.</p><a class="btn sm sec" href="${SIM_URL}?ej=libre">Abrir</a></div></div>
   ${SIM && MOSTRAR_PENDIENTES ? `<h2>⚠ Supuestos del simulador</h2><div class="card"><ul style="margin:0;padding-left:1.2rem">${SIM.SUPUESTOS.map(x => `<li>${esc(x)}</li>`).join("")}</ul></div>` : ""}`;
@@ -134,7 +152,7 @@ function vInicio() {
    <li><b>Ensayá</b> la carga de datos en el <a href="#/simulador">Simulador del RUE</a>, con escuelas ficticias y corrección automática.</li>
    <li><b>Respondé</b> el quiz de cada módulo y los casos de campo; reintentos ilimitados, cuenta tu mejor resultado.</li>
    <li><b>Rendí</b> la evaluación final y descargá tu constancia en <a href="#/notas">Mi avance</a>.</li></ol>
-   <p class="muted" style="margin-bottom:0">Tu avance se guarda en tu cuenta. Tu supervisor puede ver tu avance y tus resultados.</p></div>`;
+   <p class="muted" style="margin-bottom:0">${B.modo === "demo" ? "Demostración local: usá datos ficticios. El avance no se envía a supervisión." : "El supervisor puede consultar tus resultados guardados."}</p></div>`;
 }
 function vInicioInvitado() {
   return `${heroHtml(null)}
@@ -274,8 +292,10 @@ function bindQuiz(id) {
     const intento = { id: crypto.randomUUID(), quizId: id, sesion: Q.modulo || 0, quizTitulo: Q.titulo, fecha: new Date().toISOString(), pct,
       respuestas: z.preguntas.map((p, i) => ({ pregunta: p.q, respuesta: p.ops[z.resp[i]].t, correcta: p.ops.find(o => o.ok).t, acierto: p.ops[z.resp[i]].ok })) };
     const boton = $("#send"); boton.disabled = true; $("#qmsg").textContent = "Guardando respuestas…";
-    try { await B.guardarIntentoQuiz(USER.uid, intento); }
+    const autor = USER.uid;
+    try { await B.guardarIntentoQuiz(autor, intento); }
     catch (er) { boton.disabled = false; $("#qmsg").textContent = `No se guardaron las respuestas: ${msgError(er)}. Volvé a intentar.`; return; }
+    if (USER?.uid !== autor) return;
     const q = S.quiz[id] || { mejor: 0, intentos: [] };
     q.intentos.push({ id: intento.id, t: intento.fecha, pct }); q.mejor = Math.max(q.mejor, pct); S.quiz[id] = q; flush();
     z.hecho = true; render(); window.scrollTo({ top: 0, behavior: "smooth" });
@@ -285,7 +305,7 @@ function vFinal() {
   const req = requisitos(), faltan = req.filter(r => !r.ok), qq = S.quiz.final;
   return `<h1>📝 Evaluación final</h1><p class="sub">${D.final.n} preguntas sorteadas de todos los módulos y casos. Se aprueba con ${UMBRAL}%. Podés reintentar; cada intento trae preguntas distintas.</p>
   ${qq ? `<div class="card"><b>Mejor resultado: ${qq.mejor}%</b> · ${qq.intentos.length} intento(s) ${aprobado("final") ? '<span class="tag ok">Aprobada</span>' : ""}</div>` : ""}
-  ${faltan.length ? `<div class="card note"><b>Antes de rendir, te conviene completar:</b><ul>${faltan.map(r => `<li>${esc(r.t)}</li>`).join("")}</ul>Podés rendir igual para practicar, pero la constancia exige todo completo.</div>` : '<div class="card"><b>Tenés todo completo.</b> ¡Éxitos!</div>'}
+  ${faltan.length ? `<div class="card note"><b>Antes de rendir, te conviene completar:</b><ul>${faltan.map(r => `<li>${esc(r.t)}</li>`).join("")}</ul>Podés rendir igual para practicar, pero la constancia exige aprobar también los tres ejercicios del simulador y marcar el simulacro entregado.</div>` : '<div class="card"><b>Tenés todo completo.</b> ¡Éxitos!</div>'}
   <a class="btn" href="#/quiz/final">${qq ? "Rendir de nuevo" : "Comenzar la evaluación"}</a>`;
 }
 
@@ -296,14 +316,14 @@ function vNotas() {
   return `<h1>Mi avance y constancia</h1><p class="sub">${esc(nombreCompleto(PERFIL))}${PERFIL?.cedula ? ` · C.I. ${esc(PERFIL.cedula)}` : ""}</p>
   <div class="kpis"><div class="card"><div class="muted">Avance</div><div class="big">${Math.round(progTotal() * 100)}%</div>${bar(progTotal())}</div>
    <div class="card"><div class="muted">Evaluación final</div><div class="big">${S.quiz.final ? S.quiz.final.mejor + "%" : "–"}</div></div>
-   <div class="card"><div class="muted">Estado</div><div class="big" style="font-size:1.3rem">${cert ? "Habilitado/a ✅" : "En curso"}</div></div></div>
-  <h2>Detalle por módulo</h2><div class="card tw"><table><thead><tr><th>Módulo</th><th>Lección</th><th>Actividades</th><th>Quiz / casos (mejor)</th><th>Avance</th></tr></thead><tbody>${filas}</tbody></table></div>
-  ${cert ? `<div class="card constancia"><div class="cons-top"><span class="logo">RUE</span><div><b>CONSTANCIA DE CAPACITACIÓN</b><div class="muted">${esc(C.programa)}</div></div></div>
-    <p>Se deja constancia de que <b>${esc(nombreCompleto(PERFIL))}</b>${PERFIL?.cedula ? `, C.I. N.º ${esc(PERFIL.cedula)},` : ""} completó el curso <b>${esc(C.curso)}</b>, aprobó los quizzes de los ${MODS.length} módulos, los casos de práctica y la evaluación final con <b>${S.quiz.final.mejor}%</b>.</p>
-    <p class="muted">Emitida el ${esc(fecha)} · Código de verificación: ${esc((USER.uid || "").slice(-8).toUpperCase())}</p>
+   <div class="card"><div class="muted">Estado</div><div class="big" style="font-size:1.3rem">${cert ? "Requisitos cumplidos ✅" : "En curso"}</div></div></div>
+  <div class="card"><b>Simulador obligatorio (mínimo 80 % en cada ejercicio)</b><p>${esc(simResumen(S))}</p>Si solo tenías marcas antiguas sin nota individual, repetí los ejercicios desde el aula.</div><h2>Detalle por módulo</h2><div class="card tw"><table><thead><tr><th>Módulo</th><th>Lección</th><th>Actividades</th><th>Quiz / casos (mejor)</th><th>Avance</th></tr></thead><tbody>${filas}</tbody></table></div>
+  ${cert ? `<div class="card constancia"><div class="cons-top"><span class="logo">RUE</span><div><b>CONSTANCIA DEL CURSO VIRTUAL</b><div class="muted">${esc(C.programa)}</div></div></div>
+    <p>Constancia automática sujeta a validación de supervisión, sin habilitación de campo. Se deja constancia de que <b>${esc(nombreCompleto(PERFIL))}</b>${PERFIL?.cedula ? `, C.I. N.º ${esc(PERFIL.cedula)},` : ""} completó el curso <b>${esc(C.curso)}</b>, aprobó los quizzes de los ${MODS.length} módulos, los seis casos, los tres ejercicios del simulador y la evaluación final con <b>${S.quiz.final.mejor}%</b>.</p>
+    <p class="muted">Emitida el ${esc(fecha)} · No habilita para campo. Referencia: ${esc((USER.uid || "").slice(-8).toUpperCase())}</p>
     ${MOSTRAR_PENDIENTES ? '<p class="muted">Constancia de prueba del borrador: el formato oficial y la firma están por definir.</p>' : ""}</div>
     <div class="row noprint"><button class="btn" onclick="window.print()">🖨 Imprimir o guardar en PDF</button></div>`
-    : `<div class="card note">La constancia se habilita al completar todas las lecciones, aprobar los quizzes y casos, y aprobar la <a href="#/final">evaluación final</a>.</div>`}`;
+    : `<div class="card note">Pendientes: ${esc(pendientes(S))}. Revisá el <a href="#/modulo/11">módulo 11</a> y la <a href="#/final">evaluación final</a>.</div>`}`;
 }
 
 /* ---------- recursos ---------- */
@@ -323,9 +343,9 @@ function bindRecursos() { $("#gq")?.addEventListener("input", e => { const q = e
 
 /* ---------- acceso, registro y cuenta ---------- */
 const DEPTOS = ["Asunción", "Concepción", "San Pedro", "Cordillera", "Guairá", "Caaguazú", "Caazapá", "Itapúa", "Misiones", "Paraguarí", "Alto Paraná", "Central", "Ñeembucú", "Amambay", "Canindeyú", "Presidente Hayes", "Boquerón", "Alto Paraguay"];
-const CONSENT = "Autorizo el tratamiento de mis datos personales con fines exclusivamente de capacitación y gestión del trabajo de campo (identificación, seguimiento de avance y constancia). Solo son visibles para mí y para la supervisión del proyecto, no se comparten con terceros y puedo pedir su corrección o eliminación.";
+const CONSENT = "Autorizo el tratamiento de mis datos personales con fines exclusivamente de capacitación y gestión del trabajo de campo (identificación, seguimiento de avance y constancia). El aula en línea utiliza Google Firebase para almacenar los registros. La supervisión puede consultarlos y exportarlos. Puedo pedir su corrección o eliminación a la coordinación.";
 const claveOk = c => c.length >= 8 && /[A-Za-z]/.test(c) && /\d/.test(c);
-const demoBanner = () => B.modo === "demo" ? `<div class="note" style="margin-bottom:1rem"><b>MODO DEMOSTRACIÓN.</b> El aula todavía no está conectada a un servidor: las cuentas y el avance se guardan solo en este navegador. Para ver el panel de supervisión, creá una cuenta con el correo <code>supervisor@demo.local</code>.</div>` : "";
+const demoBanner = () => B.modo === "demo" ? `<div class="note" style="margin-bottom:1rem"><b>MODO DEMOSTRACIÓN.</b> El aula todavía no está conectada a un servidor: las cuentas y el avance se guardan solo en este navegador. Usá solo datos ficticios. Para ver el panel de supervisión, creá una cuenta con el correo <code>supervisor@demo.local</code>.</div>` : "";
 const inp = (id, label, v = "", ex = "", req = true) => `<div><label for="${id}">${label}${req ? " *" : ""}</label><input type="text" id="${id}" value="${esc(v)}" ${req ? "required" : ""} ${ex}></div>`;
 const sel = (id, label, opts, v = "", req = true) => `<div><label for="${id}">${label}${req ? " *" : ""}</label><select id="${id}" ${req ? "required" : ""}><option value="">Seleccioná…</option>${opts.map(o => `<option ${o === v ? "selected" : ""}>${esc(o)}</option>`).join("")}</select></div>`;
 function camposPerfil(p = {}, edit = false) {
@@ -350,7 +370,7 @@ function vAcceso() {
   return `<div class="auth"><div class="brand-big"><span class="logo">RUE</span><div><h1 style="margin:0">Aula de encuestadores</h1><div class="muted">Magicplan · Instrumento RUE</div></div></div>${demoBanner()}
   <div class="card"><h2 style="margin-top:0">Ingresar</h2>
    <form id="lf"><label for="le">Correo electrónico</label><input type="email" id="le" required autocomplete="username"><label for="lp">Contraseña</label><input type="password" id="lp" required autocomplete="current-password">
-   <div class="row" style="margin-top:1rem"><button class="btn" type="submit">Ingresar</button><button class="btn sec" type="button" id="gb">Ingresar con Google</button></div></form>
+   <div class="row" style="margin-top:1rem"><button class="btn" type="submit">Ingresar</button><button class="btn sec" type="button" id="gb" ${B.modo === "firebase" ? "hidden disabled" : ""}>Ingresar con Google</button></div></form>
    <p style="margin:1rem 0 0"><a href="#" id="olv">¿Olvidaste tu contraseña?</a></p>
    <form id="rf" hidden style="margin-top:.6rem"><label for="re">Te enviaremos un enlace para restablecerla</label><input type="email" id="re" required placeholder="tu correo registrado"><div class="row" style="margin-top:.6rem"><button class="btn sec" type="submit">Enviar enlace</button></div></form><div id="rmsg" class="muted" role="status"></div></div>
   <div class="card"><b>¿Primera vez?</b> Creá tu cuenta con tus datos. <a class="btn" href="#/registro" style="margin-left:.5rem">Crear cuenta</a></div>
@@ -367,8 +387,8 @@ function bindAcceso() {
 }
 function vRegistro() {
   return `<div class="auth wide"><a href="#/acceso">← Volver a ingresar</a><h1>Crear cuenta</h1>${demoBanner()}
-  <p class="sub">Completá tus datos una sola vez. Con tu correo y contraseña vas a entrar desde el celular o la computadora.</p>
-  <form id="rg" class="card"><h2 style="margin-top:0">Tus datos</h2>${camposPerfil()}
+  <p class="sub">Primero creá tu cuenta. En el aula en línea, verificá tu correo antes de completar el perfil. Con tu correo y contraseña vas a entrar desde el celular o la computadora.</p>
+  <form id="rg" class="card">${B.modo === "demo" ? camposPerfil() : ""}
    <h2>Cuenta de acceso</h2><div class="form-grid"><div><label for="f_email">Correo electrónico *</label><input type="email" id="f_email" required autocomplete="email"></div><div></div>
    <div><label for="f_clave">Contraseña *</label><input type="password" id="f_clave" required minlength="8" autocomplete="new-password">${medidor}</div>
    <div><label for="f_clave2">Repetir contraseña *</label><input type="password" id="f_clave2" required autocomplete="new-password"></div></div>
@@ -378,12 +398,12 @@ function vRegistro() {
 function bindRegistro() {
   $("#f_clave").addEventListener("input", e => { $("#pwhint").style.color = claveOk(e.target.value) ? "var(--ok)" : ""; });
   $("#rg").addEventListener("submit", async e => { e.preventDefault();
-    const r = leerPerfil(); if (r.error) return aviso(r.error, "bad");
+    const r = B.modo === "demo" ? leerPerfil() : {}; if (r.error) return aviso(r.error, "bad");
     const email = $("#f_email").value.trim().toLowerCase(), c = $("#f_clave").value;
     if (!claveOk(c)) return aviso("La contraseña debe tener mínimo 8 caracteres, con letras y números.", "bad");
     if (c !== $("#f_clave2").value) return aviso("Las contraseñas no coinciden.", "bad");
     const b = e.submitter; b.disabled = true; ocupado = true;
-    try { const u = await B.registrar(email, c); await B.guardarPerfil(u.uid, { ...r.p, email, consentimiento: { fecha: new Date().toISOString(), version: "rue-v1" } }, true); aviso("¡Cuenta creada!"); }
+    try { const u = await B.registrar(email, c); if (u.emailVerified) await B.guardarPerfil(u.uid, { ...r.p, email, consentimiento: { fecha: new Date().toISOString(), version: "rue-v1" } }, true); aviso("¡Cuenta creada!"); }
     catch (er) { aviso(msgError(er), "bad"); }
     ocupado = false; b.disabled = false; USER = B.actual(); await cargarSesion(); location.hash = "#/"; render();
   });
@@ -429,11 +449,11 @@ function bindPerfil() {
     if (n !== $("#p2").value) return aviso("Las contraseñas nuevas no coinciden.", "bad");
     try { await B.cambiarClave($("#p0").value, n); e.target.reset(); aviso("Contraseña actualizada ✔"); } catch (er) { aviso(msgError(er), "bad"); } });
 }
-async function salir() { flush(); await B.salir(); USER = null; PERFIL = null; ES_DOC = false; S = empty(); location.hash = "#/acceso"; render(); }
+async function salir() { if (tmr) await flush(); await B.salir(); USER = null; PERFIL = null; ES_DOC = false; S = empty(); location.hash = "#/acceso"; render(); }
 
 /* ---------- panel de supervisión ---------- */
 let ALUMNOS = [], FILTRO = "";
-const estadoAlumno = a => { const st = { done: a.progreso.done || {}, quiz: a.progreso.quiz || {}, leccion: {} }; return { st, pct: progTotal(st), cert: certificado(st) }; };
+const estadoAlumno = a => { const st = { done: a.progreso.done || {}, quiz: a.progreso.quiz || {}, leccion: {}, sim: a.progreso.sim || {} }; control.fusionar(st, {}); return { st, pct: progTotal(st), cert: certificado(st) }; };
 async function vDocente() {
   if (!ES_DOC) return `<h1>Acceso restringido</h1><div class="card">Esta sección es solo para supervisión.</div>`;
   try { ALUMNOS = (await B.listarAlumnos()).filter(a => a.uid !== USER.uid); } catch (e) { return `<h1>Panel de supervisión</h1><div class="card note">No se pudieron leer los datos: ${esc(msgError(e))}</div>`; }
@@ -442,40 +462,62 @@ async function vDocente() {
   const prom = n ? ests.reduce((s, e) => s + e.pct, 0) / n : 0, certs = ests.filter(e => e.cert).length;
   // Preguntas con más errores: ayudan a detectar qué hay que reforzar en la capacitación presencial.
   let intentos = []; try { intentos = await B.listarIntentosQuiz(); } catch {}
-  const err = {}; intentos.forEach(t => (t.respuestas || []).forEach(r => { const k = r.pregunta; err[k] = err[k] || { n: 0, mal: 0 }; err[k].n++; if (!r.acierto) err[k].mal++; }));
+  const err = Object.create(null); intentos.forEach(t => (t.respuestas || []).forEach(r => { if (typeof r?.pregunta !== "string") return; const k = r.pregunta; err[k] = err[k] || { n: 0, mal: 0 }; err[k].n++; if (!r.acierto) err[k].mal++; }));
   const dificiles = Object.entries(err).filter(([, v]) => v.n >= 2).sort((a, b) => b[1].mal / b[1].n - a[1].mal / a[1].n).slice(0, 8);
+  const zonas = DEPTOS.map(d => {
+    const grupo = ests.filter((_, i) => ALUMNOS[i].perfil.departamento === d);
+    const ok = grupo.filter(e => e.cert).length;
+    return `<tr><td>${esc(d)}</td><td>${grupo.length}</td><td>${ok}</td><td>${grupo.length - ok}</td></tr>`;
+  }).join("");
   const filas = ALUMNOS.map((a, i) => { const e = ests[i], p = a.perfil; return `<tr data-f="${esc((nombreCompleto(p) + " " + p.cedula + " " + p.departamento + " " + (p.equipo || "")).toLowerCase())}">
     <td><b>${esc(p.apellidos)}, ${esc(p.nombres)}</b><div class="muted">${esc(p.email || "")}</div></td><td>${esc(p.departamento)}${p.equipo ? `<div class="muted">${esc(p.equipo)}</div>` : ""}</td><td>${esc(p.dispositivo || "–")}</td>
     <td>${bar(e.pct)}<span class="muted">${Math.round(e.pct * 100)}%</span></td>
-    ${MODS.map(m => `<td class="c">${m.quizIds.length ? m.quizIds.filter(id => D.quizzes[id].tipo === "quiz").map(id => e.st.quiz[id] ? `<span class="${aprobado(id, e.st) ? "ok" : "bad"}">${e.st.quiz[id].mejor}</span>` : "–").join("") || `${m.quizIds.filter(id => aprobado(id, e.st)).length}/${m.quizIds.length}` : "–"}</td>`).join("")}
-    <td class="c">${e.st.quiz.final ? `<span class="${aprobado("final", e.st) ? "ok" : "bad"}">${e.st.quiz.final.mejor}</span>` : "–"}</td><td class="c">${e.cert ? "✅" : ""}</td></tr>`; }).join("");
-  return `<h1>🧑‍🏫 Panel de supervisión</h1><p class="sub">Avance de los encuestadores registrados. Los números de cada módulo son el mejor porcentaje del quiz (módulo ${N_CASOS}: casos aprobados).</p>
+    ${MODS.map(m => `<td class="c">${m.quizIds.length ? m.quizIds.filter(id => D.quizzes[id].tipo === "quiz").map(id => e.st.quiz[id] ? `<span class="${aprobado(id, e.st) ? "ok" : "bad"}">${esc(e.st.quiz[id].mejor)}</span>` : "–").join("") || `${m.quizIds.filter(id => aprobado(id, e.st)).length}/${m.quizIds.length}` : "–"}</td>`).join("")}
+    <td class="c">${e.st.quiz.final ? `<span class="${aprobado("final", e.st) ? "ok" : "bad"}">${esc(e.st.quiz.final.mejor)}</span>` : "–"}</td><td>${esc(simResumen(e.st))}</td><td>${e.cert ? "Cumple" : "En curso"}</td><td>${a.oficial.validado && e.cert ? "Validado" : "Sin validar"} ${e.cert || a.oficial.validado ? `<button type="button" class="btn sec sm" data-validar="${i}">${a.oficial.validado ? "Revocar" : "Validar"}</button>` : ""}</td><td><details><summary>${control.pendientes(e.st).length} pendientes</summary>${esc(pendientes(e.st))}</details></td></tr>`; }).join("");
+  return `<h1>🧑‍🏫 Panel de supervisión</h1>${demoBanner()}<button class="btn sec" id="recargar">Actualizar resultados</button><p class="sub">Avance de los encuestadores registrados. Los números de cada módulo son el mejor porcentaje del quiz (M11: calidad del dato).</p>
   <div class="kpis"><div class="card"><div class="muted">Encuestadores registrados</div><div class="big">${n}</div></div>
    <div class="card"><div class="muted">Avance promedio</div><div class="big">${Math.round(prom * 100)}%</div></div>
-   <div class="card"><div class="muted">Habilitados (con constancia)</div><div class="big">${certs}</div></div></div>
-  <div class="card"><div class="row" style="justify-content:space-between"><input type="text" id="dq" placeholder="Buscar por nombre, cédula, departamento o equipo…" style="flex:1;min-width:220px" value="${esc(FILTRO)}"><button class="btn sec" id="csv">⬇ Descargar CSV</button></div>
-   <div class="tw"><table class="tdoc"><thead><tr><th>Encuestador/a</th><th>Departamento</th><th>Dispositivo</th><th>Avance</th>${MODS.map(m => `<th class="c" title="${esc(m.titulo)}">M${m.n}</th>`).join("")}<th class="c">Final</th><th class="c">Const.</th></tr></thead><tbody id="dtb">${filas || `<tr><td colspan="${MODS.length + 6}" class="muted">Todavía no hay encuestadores registrados.</td></tr>`}</tbody></table></div></div>
+   <div class="card"><div class="muted">Cumplen requisitos virtuales</div><div class="big">${certs}</div></div></div>
+  <details class="card"><summary>Salida simultánea: 17 departamentos y Asunción</summary>
+  <p>Totales del aula por destino declarado. La aprobación virtual se calcula con los resultados registrados. No acredita la práctica presencial ni habilita la salida a campo.</p>
+  <div class="tw"><table><thead><tr><th>Destino</th><th>Inscritos</th><th>Cumplen requisitos</th><th>En curso</th></tr></thead><tbody>${zonas}</tbody></table></div></details>
+  <div class="card"><div class="row" style="justify-content:space-between"><input type="text" id="dq" placeholder="Buscar por nombre, cédula, departamento o equipo…" style="flex:1;min-width:220px" value="${esc(FILTRO)}"><button class="btn sec" id="csv">⬇ CSV completo</button></div>
+   <div class="tw"><table class="tdoc"><thead><tr><th>Encuestador/a</th><th>Departamento</th><th>Dispositivo</th><th>Avance</th>${MODS.map(m => `<th class="c" title="${esc(m.titulo)}">M${m.n}</th>`).join("")}<th class="c">Final</th><th>Simulador</th><th>Curso virtual</th><th>Supervisión</th><th>Pendientes</th></tr></thead><tbody id="dtb">${filas || `<tr><td colspan="${MODS.length + 9}" class="muted">Todavía no hay encuestadores registrados.</td></tr>`}</tbody></table></div></div>
   <h2>Preguntas con más errores</h2><div class="card">${dificiles.length ? `<ol>${dificiles.map(([k, v]) => `<li>${esc(k)} <span class="muted">· ${Math.round(v.mal / v.n * 100)}% de error en ${v.n} respuestas</span></li>`).join("")}</ol><p class="muted" style="margin:0">Útil para decidir qué reforzar en la capacitación presencial.</p>` : '<span class="muted">Se mostrará cuando haya al menos dos respuestas por pregunta.</span>'}</div>`;
 }
 function bindDocente() {
+  if (!ES_DOC) return;
+  for (const btn of $("[data-validar]")) btn.addEventListener("click", async () => {
+    const a = ALUMNOS[Number(btn.dataset.validar)];
+    if (!a || (!a.oficial.validado && !estadoAlumno(a).cert)) return;
+    if (!confirm(btn.textContent + " la aprobación virtual de " + nombreCompleto(a.perfil) + " tras revisar los respaldos?")) return;
+    btn.disabled = true;
+    try {
+      await B.guardarCalificaciones(a.uid, {validado: !a.oficial.validado, por: USER.uid});
+      await render();
+    } catch (e) { btn.disabled = false; aviso(msgError(e), "bad"); }
+  });
+  $("#recargar")?.addEventListener("click", render);
   const filtrar = () => { FILTRO = $("#dq").value.toLowerCase(); $$("#dtb tr[data-f]").forEach(r => r.hidden = !r.dataset.f.includes(FILTRO)); };
-  $("#dq")?.addEventListener("input", filtrar); if (FILTRO) filtrar();
+  $("#dq")?.addEventListener("input", filtrar); if ($("#dq") && FILTRO) filtrar();
   $("#csv")?.addEventListener("click", () => {
-    const cab = ["apellidos", "nombres", "cedula", "email", "telefono", "departamento", "equipo", "supervisor", "dispositivo", "avance_pct", ...Object.keys(D.quizzes).map(id => "quiz_" + id), "final", "constancia"];
-    const csvq = v => `"${String(v ?? "").replace(/"/g, '""')}"`;
-    const filas = ALUMNOS.map(a => { const e = estadoAlumno(a), p = a.perfil; return [p.apellidos, p.nombres, p.cedula, p.email, p.telefono, p.departamento, p.equipo, p.supervisor, p.dispositivo, Math.round(e.pct * 100), ...Object.keys(D.quizzes).map(id => e.st.quiz[id]?.mejor ?? ""), e.st.quiz.final?.mejor ?? "", e.cert ? "si" : "no"].map(csvq).join(","); });
+    const cab = ["apellidos", "nombres", "cedula", "email", "telefono", "departamento", "equipo", "supervisor", "dispositivo", "avance_pct", ...Object.keys(D.quizzes).map(id => "quiz_" + id), "final", ...control.ids.flatMap(id => [id+"_mejor",id+"_intentos",id+"_fecha"]), "cumple_requisitos", "validado_supervision", "pendientes"];
+    const csvq = v => `"${String(v ?? "").replace(/^\s*[=+@-]/, x => "'" + x).replace(/"/g, '""')}"`;
+    const filas = ALUMNOS.map(a => { const e = estadoAlumno(a), p = a.perfil; return [p.apellidos, p.nombres, p.cedula, p.email, p.telefono, p.departamento, p.equipo, p.supervisor, p.dispositivo, Math.round(e.pct * 100), ...Object.keys(D.quizzes).map(id => e.st.quiz[id]?.mejor ?? ""), e.st.quiz.final?.mejor ?? "", ...control.ids.flatMap(id => { const x = e.st.sim[id]; return [x?.mejor, x?.intentos, x?.fecha]; }), e.cert ? "si" : "no", e.cert && a.oficial.validado ? "si" : "no", pendientes(e.st)].map(csvq).join(","); });
     descargar(`avance_encuestadores_${new Date().toISOString().slice(0, 10)}.csv`, "﻿" + [cab.join(","), ...filas].join("\n"));
   });
 }
 
 /* ---------- sesión y router ---------- */
 async function cargarSesion() {
+  clearTimeout(tmr); tmr = null;
+  Object.keys(QZ).forEach(id => delete QZ[id]);
   PERFIL = null; ES_DOC = false; S = empty();
   if (!USER) return;
   try {
     ES_DOC = await B.esDocente(USER);
-    PERFIL = await B.cargarPerfil(USER.uid);
-    if (PERFIL) { const pr = (await B.cargarProgreso(USER.uid)) || {}; S = { done: pr.done || {}, quiz: pr.quiz || {}, leccion: pr.leccion || {} }; }
+    const perfil = await B.cargarPerfil(USER.uid);
+    if (perfil) { const pr = USER.emailVerified ? (await B.cargarProgreso(USER.uid)) || {} : {}; PERFIL = perfil; S = { done: pr.done || {}, quiz: pr.quiz || {}, leccion: pr.leccion || {}, sim: pr.sim || {} }; }
     else if (ES_DOC) PERFIL = { nombres: USER.displayName || USER.email, apellidos: "", cedula: "", virtual: true };
   } catch (e) { aviso(msgError(e), "bad"); }
 }

@@ -11,8 +11,8 @@ Es un duplicado adaptado del aula del curso de Visualización de Datos (FACET-UN
 
 ## Qué incluye
 - **11 módulos** con lección paso a paso (pensada para el celular), actividades y quiz:
-  1 Bienvenida y herramientas · 2–5 Magicplan · 6–9 Cuestionario RUE (acceso y General; servicios y electricidad; bloques, recreación y aulas; dependencias, sanitarios y cierre) · 10 App web CIALPA · 11 Casos de campo y simulacro.
-- **10 quizzes** (53 preguntas) y **6 casos de campo** con planos (14 preguntas). Se aprueba con 80 %, reintentos ilimitados.
+  1 Bienvenida y herramientas · 2–5 Magicplan · 6–9 Cuestionario RUE (acceso y General; servicios y electricidad; bloques, recreación y aulas; dependencias, sanitarios y cierre) · 10 App web CIALPA · 11 Calidad del dato, cinco situaciones del piloto, casos de campo y simulacro.
+- **11 quizzes** (63 preguntas) y **6 casos de campo** con planos (14 preguntas). Se aprueba con 80 %, reintentos ilimitados.
 - **Evaluación final** de 20 preguntas sorteadas del banco y **constancia** imprimible.
 - **Simulador del RUE** (`simulador/`): acceso con CAPTCHA, tabla del establecimiento, «Fiscalizaciones» con los 10 módulos en acordeón, registros repetibles (Agregar Bloque-Planta, Área de Recreación, Aula, Dependencia, Laboratorio, Taller, Sanitario), saltos según las respuestas, campos obligatorios, «Guardar Datos», «Editar» y «Eliminar». Tres ejercicios con ficha de campo y corrección automática, más un modo libre. Los ejercicios aprobados se marcan solos en el módulo 11.
 - **Panel de supervisión**: avance por encuestador, resultados por módulo, preguntas con más errores y CSV.
@@ -29,9 +29,14 @@ Para una vista de un solo archivo del aula: `python tools/build_preview.py` (gen
 - Para ocultar las etiquetas «A confirmar» cuando el contenido esté validado: `"mostrar_pendientes": false` en `aula/config.json`.
 
 ## Para pasar a producción
-1. Crear un proyecto Firebase propio y pegar sus credenciales web en `aula/config.json` (hoy está en modo demo).
-2. Publicar `firebase/firestore.rules` y cargar los correos de supervisión en la colección `docentes`.
+1. Usar únicamente el proyecto dedicado del aula. Habilitar correo y contraseña, verificar el dominio de Pages y crear Firestore en la ubicación autorizada.
+2. Publicar únicamente `firebase/rue.rules` mediante firebase.json. No usar firestore.rules del curso anterior. Crear en consola un documento docentes/{correo} por supervisor autorizado. Activar la configuración web solo tras probar los permisos. No subir credenciales privadas.
 3. GitHub Pages ya publica `site/` con `.github/workflows/pages.yml` en cada push a `main`.
+
+## Control de aprobación
+Ejecutar `node tests/avance.mjs` después del build. Se exigen 11 lecciones, 11 quizzes, seis casos, tres ejercicios del simulador iniciados desde la cuenta, declaración de entrega del simulacro y examen final. Mínimo 80 % en cada prueba. Volver al aula después del simulador para sincronizar. Las marcas antiguas sin nota no cuentan. Las demás prácticas son de apoyo.
+
+Los resultados se calculan en el navegador. La supervisión debe contrastar las evidencias antes de validar o revocar la aprobación virtual. El CSV completo distingue ambos estados. El panel territorial agrupa por destino declarado, no certifica equipos habilitados. No usar datos personales en demo ni publicar exportaciones.
 
 ## Preguntas abiertas
 1. Capturas de las pantallas de **Servicios** y **Electricidad** del RUE (el simulador las reconstruye desde las tablas del manual).

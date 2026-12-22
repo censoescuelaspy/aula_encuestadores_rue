@@ -1,0 +1,56 @@
+rules_version = '2';
+service cloud.firestore {
+ match /databases/{database}/documents {
+  function own(uid) { return request.auth != null && request.auth.uid == uid; }
+  function verified() { return request.auth != null && request.auth.token.email_verified == true; }
+  function supervisor() {
+   return verified() && exists(/databases/$(database)/documents/docentes/$(request.auth.token.email));
+  }
+  function enrolled(uid) {
+   return own(uid) && verified() && exists(/databases/$(database)/documents/usuarios/$(uid));
+  }
+  match /docentes/{email} {
+   allow get: if verified() && request.auth.token.email == email;
+  }
+  match /usuarios/{uid} {
+   function valid(p) {
+    return p.keys().hasOnly(['nombres','apellidos','cedula','email','telefono','departamento','equipo','supervisor','dispositivo','consentimiento','actualizado'])
+     && p.actualizado == request.time && p.email == request.auth.token.email
+     && p.nombres is string && p.apellidos is string && p.telefono is string
+     && p.departamento is string && p.equipo is string && p.supervisor is string && p.dispositivo is string
+     && p.consentimiento.version == 'rue-v1' && p.cedula.matches('[0-9]{4,10}');
+   }
+   allow read: if own(uid) || supervisor();
+   allow create: if own(uid) && verified() && valid(request.resource.data)
+    && getAfter(/databases/$(database)/documents/cedulas/$(request.resource.data.cedula)).data.uid == uid;
+   allow update: if own(uid) && verified() && valid(request.resource.data)
+    && request.resource.data.cedula == resource.data.cedula && request.resource.data.consentimiento == resource.data.consentimiento;
+  }
+  match /cedulas/{ci} {
+   allow create: if verified() && request.resource.data.keys().hasOnly(['uid'])
+    && own(request.resource.data.uid)
+    && getAfter(/databases/$(database)/documents/usuarios/$(request.auth.uid)).data.cedula == ci;
+  }
+  match /progreso/{uid} {
+   allow read: if own(uid) || supervisor();
+   allow create, update: if enrolled(uid) && request.resource.data.keys().hasOnly(['done','quiz','sim','leccion','actualizado'])
+    && request.resource.data.actualizado == request.time && request.resource.data.done is map
+    && request.resource.data.quiz is map && request.resource.data.sim is map && request.resource.data.leccion is map;
+  }
+  match /respuestas_quiz/{id} {
+   allow read: if supervisor();
+   allow create: if enrolled(request.resource.data.uid) && id == request.resource.data.id
+    && request.resource.data.keys().hasOnly(['uid','id','quizId','sesion','quizTitulo','fecha','pct','respuestas'])
+    && request.resource.data.quizId.matches('([1-9]|10|11|c[1-6]|final)')
+    && request.resource.data.pct is int && request.resource.data.pct >= 0 && request.resource.data.pct <= 100
+    && request.resource.data.respuestas is list && request.resource.data.respuestas.size() in [1,2,3,4,5,6,7,10,20];
+  }
+  match /calificaciones/{uid} {
+   allow read: if own(uid) || supervisor();
+   allow create, update: if supervisor() && request.resource.data.actualizado == request.time
+    && request.resource.data.keys().hasOnly(['oficial','actualizado'])
+    && request.resource.data.oficial.keys().hasOnly(['validado','por'])
+    && request.resource.data.oficial.validado is bool && request.resource.data.oficial.por == request.auth.uid;
+  }
+ }
+}

@@ -1,0 +1,36 @@
+// Una sola regla para participante, panel y CSV. Los checks antiguos del
+// simulador no son nominativos y no sustituyen una nota por cuenta.
+export function seguimiento(D) {
+  const sims = D.modulos.flatMap(m => m.actividades.filter(a => a.tipo === "sim"));
+  const ids = sims.map(a => a.id.slice(4));
+  const nota = v => Number.isInteger(v) && v >= 0 && v <= 100;
+  const pasa = v => nota(v) && v >= D.umbral;
+  const simOk = (st, id) => pasa(st.sim?.[id]?.mejor) && st.sim[id].intentos > 0;
+  function requisitos(st) {
+    return D.modulos.flatMap(m => [
+      {ok: st.done["lec_" + m.n] === true, t: "Lección " + m.n},
+      ...m.quizIds.map(id => ({ok: pasa(st.quiz[id]?.mejor), t: D.quizzes[id].titulo})),
+      ...m.actividades.filter(a => a.tipo === "sim" || a.id === "m11_sim")
+        .map(a => ({ok: a.tipo === "sim" ? simOk(st, a.id.slice(4)) : st.done[a.id] === true, t: a.titulo}))
+    ]);
+  }
+  function pendientes(st) {
+    return [...requisitos(st), {ok: pasa(st.quiz.final?.mejor), t: "Evaluación final"}]
+      .filter(x => !x.ok).map(x => x.t);
+  }
+  function fusionar(st, local) {
+    let cambio = false;
+    for (const id of ids) {
+      const r = local[id], prev = st.sim[id];
+      if (r && nota(r.mejor) && nota(r.ultimo) && Number.isSafeInteger(r.intentos) && r.intentos > 0 &&
+          Number.isFinite(Date.parse(r.fecha)) && (!prev || r.fecha > prev.fecha || r.mejor > prev.mejor)) {
+        st.sim[id] = {...r, mejor: Math.max(r.mejor, prev?.mejor ?? 0)};
+        cambio = true;
+      }
+      if (simOk(st, id)) st.done["sim_" + id] = true;
+      else delete st.done["sim_" + id];
+    }
+    return cambio;
+  }
+  return {ids, requisitos, pendientes, fusionar, simOk};
+}
