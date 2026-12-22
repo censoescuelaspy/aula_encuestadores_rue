@@ -44,3 +44,7 @@ Los resultados se calculan en el navegador. La supervisión debe contrastar las 
 3. Preguntas que aparecen al responder «Si» (cantidades, defectos de techo y pared con m2) y la ventana para agregar registros: confirmar textos.
 4. El manual es «de uso interno»: confirmar que se pueden publicar sus capturas en un repositorio público.
 5. Índice Magicplan en CIALPA, convenciones de nombres de proyectos y protocolo de fotos.
+
+### Control de calidad (#/calidad)
+
+Dos rutas independientes (Supervisión y Gabinete), con casos anonimizados y simulaciones identificadas. Meta didáctica: ≥80 % sin errores críticos. El último resultado de participantes matriculados se guarda en progreso.quiz.qc_supervision o qc_gabinete y se muestra en Mi avance, panel y CSV. No altera permisos ni certificación. Invitados y docentes sin matrícula practican sin guardar. La práctica escrita es de autocorrección. Pruebas: `node --test tests/*.mjs`.

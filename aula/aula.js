@@ -1,6 +1,7 @@
 /* Aula de encuestadores · Magicplan e instrumento RUE.
    Derivada del aula virtual del curso de Visualización de Datos (FACET-UNC): misma capa de datos (backend.js),
    mismos estilos y efectos; vistas adaptadas a lecciones paso a paso, quizzes, casos de práctica y constancia. */
+import { talleres, evaluarCalidad } from "./calidad.mjs";
 import { seguimiento } from "./avance.mjs";
 import { crearBackend, msgError } from "./backend.js";
 import { heroHtml, afterRender, initFx } from "./fx.js";
@@ -14,7 +15,7 @@ const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? "").replace(/[&<>"']/g, m => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
 const empty = () => ({ done: {}, quiz: {}, leccion: {}, sim: {} });
 let S = empty(), USER = null, PERFIL = null, ES_DOC = false, ocupado = false, B;
-const KINV = "rue_invitado", RUTAS_INV = ["", "modulo", "recursos", "casos", "simulador"];
+const KINV = "rue_invitado", RUTAS_INV = ["", "modulo", "recursos", "casos", "simulador", "calidad"];
 let INV = false; try { INV = sessionStorage.getItem(KINV) === "1"; } catch {}
 const setInv = v => { INV = !!v; try { v ? sessionStorage.setItem(KINV, "1") : sessionStorage.removeItem(KINV); } catch {} };
 let tmr;
@@ -106,6 +107,7 @@ function navHtml(ruta) {
     h += it(`/modulo/${m.n}`, `${m.n}. ${esc(m.corto)}`, p ? `<span class="dot">${p.pct >= 1 ? "✅" : Math.round(p.pct * 100) + "%"}</span>` : "");
   });
   h += `<div class="grp">🖥️ Práctica guiada</div>` + it("/simulador", "🖥️ Simulador del RUE");
+  h += it("/calidad", "🔎 Control de calidad");
   h += `<div class="grp">🎓 Cierre</div>` + it("/final", "📝 Evaluación final", USER ? `<span class="dot">${aprobado("final") ? "✅" : ""}</span>` : "") + it("/notas", "📊 Mi avance y constancia");
   h += `<div class="grp">Apoyo</div>` + it("/recursos", "📚 Recursos y glosario");
   if (USER) h += `<div class="grp">Cuenta</div>` + it("/perfil", "👤 Mi perfil") + (ES_DOC ? it("/docente", "🧑‍🏫 Panel de supervisión") : "");
@@ -315,7 +317,7 @@ async function vNotas() {
   try { oficial = await B.cargarCalificaciones(USER.uid); } catch { oficial = null; }
   const cert = certificado(), fecha = new Date().toLocaleDateString("es-PY", { dateStyle: "long" });
   const filas = MODS.map(m => { const p = progMod(m); return `<tr><td>${m.n}. ${esc(m.corto)}</td><td>${S.done["lec_" + m.n] ? "✅" : "⬜"}</td><td>${m.actividades.filter(a => S.done[a.id]).length}/${m.actividades.length}</td><td>${m.quizIds.map(id => S.quiz[id] ? `${S.quiz[id].mejor}%${aprobado(id) ? " ✅" : ""}` : "–").join(" · ") || "–"}</td><td>${Math.round(p.pct * 100)}%</td></tr>`; }).join("");
-  return `<h1>Mi avance y constancia</h1><p class="sub">${esc(nombreCompleto(PERFIL))}${PERFIL?.cedula ? ` · C.I. ${esc(PERFIL.cedula)}` : ""}</p>
+  return `<h1>Mi avance y constancia</h1><p><a href="#/calidad">Control de calidad</a> · ${Object.entries(talleres).map(([k,t])=>t.nombre+": "+notaCalidad(S,k)).join(" / ")}</p><p class="sub">${esc(nombreCompleto(PERFIL))}${PERFIL?.cedula ? ` · C.I. ${esc(PERFIL.cedula)}` : ""}</p>
   <div class="kpis"><div class="card"><div class="muted">Avance</div><div class="big">${Math.round(progTotal() * 100)}%</div>${bar(progTotal())}</div>
    <div class="card"><div class="muted">Evaluación final</div><div class="big">${S.quiz.final ? S.quiz.final.mejor + "%" : "–"}</div></div>
    <div class="card"><div class="muted">Estado</div><div class="big" style="font-size:1.3rem">${!cert ? "En curso" : oficial?.validado ? "Aprobado por supervisión" : oficial ? "Pendiente de validación" : "Validación no disponible"}</div></div></div>
@@ -326,6 +328,61 @@ async function vNotas() {
     ${MOSTRAR_PENDIENTES ? '<p class="muted">Constancia de prueba del borrador: el formato oficial y la firma están por definir.</p>' : ""}</div>
     <div class="row noprint"><button class="btn" onclick="window.print()">🖨 Imprimir o guardar en PDF</button></div>`
     : `<div class="card note">Pendientes: ${esc(pendientes(S))}. Revisá el <a href="#/modulo/11">módulo 11</a> y la <a href="#/final">evaluación final</a>.</div>`}`;
+}
+
+function notaCalidad(st,k){
+  const r = st.quiz?.["qc_"+k];
+  return Number.isInteger(r?.pct) && r.pct>=0 && r.pct<=100 ? `${r.pct}% · ${r.cumple===true?"Logrado":"Reforzar"}` : "Sin intento";
+}
+
+function vCalidad(k){
+  const intro = `<h1>Control de calidad</h1><p>Casos anonimizados del piloto y simulaciones basadas en el Memorándum DI N.º 1206/2026 del MEC (18/12/2026). Los cortes históricos no describen el estado actual.</p>
+  <details class="card" ${Object.hasOwn(talleres,k)?"":"open"}><summary>Cómo revisar una observación de principio a fin</summary>
+  <ol>
+    <li><b>Identificá el caso.</b> Anotá código, predio, ficha vigente, ambiente y fecha del corte. Dos códigos pueden compartir una sede. No cruces por nombre solamente.</li>
+    <li><b>Compará la evidencia.</b> Escribí qué dice la ficha y qué muestra el original. Distinguí «no figura en el índice» de «no existe». Un dato faltante no vale cero.</li>
+    <li><b>Decidí quién interviene.</b> Si el respaldo alcanza, corregí en gabinete. Si difieren las versiones del sistema, consultá a DTIC. Si falta evidencia física indispensable, indicá qué debe obtener el equipo en la revisita. Derivá las dudas técnicas al especialista.</li>
+    <li><b>Reverificá.</b> Conservá el original y la nueva versión. Otro revisor debe abrir el respaldo y repetir el control. Si falla, devolvé el caso al responsable con plazo y motivo.</li>
+    <li><b>Informá sin duplicar.</b> En el resumen semanal contá cada observación una vez por su último estado: pendiente, corregida sin verificar o verificada. Separá la remisión y la aceptación documentada del MEC. Indicá unidad, universo y fecha de corte.</li>
+  </ol></details>
+  <p class="card note">Meta interna por ruta: 4 de 5 aciertos y ninguna falla crítica. No modifica la constancia general ni acredita aceptación del MEC o habilitación de campo. ${!USER || PERFIL?.virtual ? "Vista de práctica sin registro de nota." : "Se registra el último resultado por ruta."}</p>`;
+  if (!Object.hasOwn(talleres,k)) return intro + Object.entries(talleres).map(([id,t])=>`<section class="card"><h2>${t.nombre}</h2><p>${t.objetivo}</p><p>${notaCalidad(S,id)}</p><a class="btn" href="#/calidad/${id}">Practicar: ${t.nombre}</a></section>`).join("");
+  const t = talleres[k];
+  const modelo = k==="supervision" ? "S-01 · 21/12 · Foto sin ambiente confirmado, v1. Equipo: cotejar original y planilla antes del 22/12. Supervisión reabrirá el vínculo en v2. Pendiente de identificación; si no hay respaldo suficiente, solicitar revisita." : "G-01 · 21/12 · Plano en índice RUE, sin cruce GIS D5. Responsable GIS: cotejar ubicación original y clave. Gabinete repetirá el cruce en D6 el 22/12 y archivará ambas consultas. Pendiente técnico, sin aceptación del MEC.";
+  return `${intro}<a href="#/calidad">Ver ambas rutas</a><h2>${t.nombre}</h2><p>${t.guia}</p>
+  <div id="resultadoQC" tabindex="-1" aria-live="polite">Último resultado: ${notaCalidad(S,k)}</div>
+  <form id="qc">${t.casos.map((c,i)=>`<fieldset class="q"><legend>${i+1}. ${c.titulo}${c.critica?" · Decisión crítica":""}</legend>
+  <small>${c.fuente}</small><p>${c.datos}</p><p>${c.tarea}</p>
+  ${c.opciones ? c.opciones.map((o,j)=>`<label class="opt"><input required type="radio" name="c${i}" value="${j}"><span>${o}</span></label>`).join("") : `<label>Respuesta numérica<input required type="text" name="c${i}" inputmode="decimal" pattern="[0-9]+([.,][0-9]+)?"></label>`}
+  <div class="why" hidden></div></fieldset>`).join("")}
+  <button class="btn" type="submit">Corregir y ver soluciones</button></form>
+  <h2>Práctica escrita sin puntaje</h2><p>Redactá en papel ${k==="supervision"?"la devolución del caso 2":"la incidencia del caso 4"}. Incluí identificador ficticio, fecha, problema, responsable, evidencia, próxima comprobación y estado.</p>
+  <details class="card"><summary>Comparar con el modelo simulado</summary><p>${modelo}</p></details>`;
+}
+
+async function corregirCalidad(event,k){
+  event.preventDefault();
+  const form = event.currentTarget, datos = new FormData(form);
+  const t = talleres[k], r = evaluarCalidad(k,t.casos.map((_,i)=>datos.get("c"+i)));
+  form.querySelectorAll("fieldset").forEach((f,i)=>{
+    f.disabled = true;
+    const c = t.casos[i], why = f.querySelector(".why");
+    why.hidden = false;
+    why.textContent = (r.aciertos[i]?"Correcto. ":"Revisar. ") + (c.opciones ? c.opciones[c.clave]+" " : "") + c.solucion;
+  });
+  const btn = form.querySelector("button");
+  btn.type = "button"; btn.textContent = "Reintentar"; btn.onclick = ()=>render();
+  const resultado = $("#resultadoQC");
+  resultado.className = "card";
+  resultado.textContent = `${r.pct}% · ${r.cumple?"Logrado":"Reforzar"}${t.casos.some((c,i)=>c.critica&&!r.aciertos[i])?" · Falló una decisión crítica":""}. Revisá las soluciones debajo de cada caso. `;
+  resultado.focus();
+  if (!USER?.emailVerified || !PERFIL || PERFIL.virtual) return;
+  clearTimeout(tmr); tmr = null;
+  S.quiz["qc_"+k] = {...r, fecha:new Date().toISOString()};
+  try {
+    await B.guardarProgreso(USER.uid,S);
+    resultado.append(B.modo==="demo"?"Guardado solo en este navegador.":"Resultado guardado.");
+  } catch { resultado.append("No se confirmó el guardado. Revisá tu conexión y reintentá."); }
 }
 
 /* ---------- recursos ---------- */
@@ -476,8 +533,8 @@ async function vDocente() {
     <td><b>${esc(p.apellidos)}, ${esc(p.nombres)}</b><div class="muted">${esc(p.email || "")}</div></td><td>${esc(p.departamento)}${p.equipo ? `<div class="muted">${esc(p.equipo)}</div>` : ""}</td><td>${esc(p.dispositivo || "–")}</td>
     <td>${bar(e.pct)}<span class="muted">${Math.round(e.pct * 100)}%</span></td>
     ${MODS.map(m => `<td class="c">${m.quizIds.length ? m.quizIds.filter(id => D.quizzes[id].tipo === "quiz").map(id => e.st.quiz[id] ? `<span class="${aprobado(id, e.st) ? "ok" : "bad"}">${esc(e.st.quiz[id].mejor)}</span>` : "–").join("") || `${m.quizIds.filter(id => aprobado(id, e.st)).length}/${m.quizIds.length}` : "–"}</td>`).join("")}
-    <td class="c">${e.st.quiz.final ? `<span class="${aprobado("final", e.st) ? "ok" : "bad"}">${esc(e.st.quiz.final.mejor)}</span>` : "–"}</td><td>${esc(simResumen(e.st))}</td><td>${e.cert ? "Cumple" : "En curso"}</td><td>${a.oficial.validado && e.cert ? "Validado" : "Sin validar"} ${e.cert || a.oficial.validado ? `<button type="button" class="btn sec sm" data-validar="${i}">${a.oficial.validado ? "Revocar" : "Validar"}</button>` : ""}</td><td><details><summary>${control.pendientes(e.st).length} pendientes</summary>${esc(pendientes(e.st))}</details></td></tr>`; }).join("");
-  return `<h1>🧑‍🏫 Panel de supervisión</h1>${demoBanner()}<button class="btn sec" id="recargar">Actualizar resultados</button><p class="sub">Avance de los encuestadores registrados. Los números de cada módulo son el mejor porcentaje del quiz (M11: calidad del dato).</p>
+    <td class="c">${e.st.quiz.final ? `<span class="${aprobado("final", e.st) ? "ok" : "bad"}">${esc(e.st.quiz.final.mejor)}</span>` : "–"}</td><td>${esc(simResumen(e.st))}</td><td>${e.cert ? "Cumple" : "En curso"}</td><td>${a.oficial.validado && e.cert ? "Validado" : "Sin validar"} ${e.cert || a.oficial.validado ? `<button type="button" class="btn sec sm" data-validar="${i}">${a.oficial.validado ? "Revocar" : "Validar"}</button>` : ""}</td>${Object.keys(talleres).map(k=>`<td>${notaCalidad(e.st,k)}</td>`).join("")}<td><details><summary>${control.pendientes(e.st).length} pendientes</summary>${esc(pendientes(e.st))}</details></td></tr>`; }).join("");
+  return `<h1>🧑‍🏫 Panel de supervisión</h1>${demoBanner()}<a class="btn sec" href="#/calidad">Control de calidad</a> <button class="btn sec" id="recargar">Actualizar resultados</button><p class="sub">Avance de los encuestadores registrados. Los números de cada módulo son el mejor porcentaje del quiz (M11: calidad del dato). Las columnas QC indican el último resultado por ruta, independiente del curso general.</p>
   <div class="kpis"><div class="card"><div class="muted">Encuestadores registrados</div><div class="big">${n}</div></div>
    <div class="card"><div class="muted">Avance promedio</div><div class="big">${Math.round(prom * 100)}%</div></div>
    <div class="card"><div class="muted">Cumplen requisitos virtuales</div><div class="big">${certs}</div></div></div>
@@ -485,7 +542,7 @@ async function vDocente() {
   <p>Totales del aula por destino declarado. La aprobación virtual se calcula con los resultados registrados. No acredita la práctica presencial ni habilita la salida a campo.</p>
   <div class="tw"><table><thead><tr><th>Destino</th><th>Inscritos</th><th>Cumplen requisitos</th><th>En curso</th></tr></thead><tbody>${zonas}</tbody></table></div></details>
   <div class="card"><div class="row" style="justify-content:space-between"><input type="text" id="dq" placeholder="Buscar por nombre, cédula, departamento o equipo…" style="flex:1;min-width:220px" value="${esc(FILTRO)}"><button class="btn sec" id="csv">⬇ CSV completo</button></div>
-   <div class="tw"><table class="tdoc"><thead><tr><th>Encuestador/a</th><th>Departamento</th><th>Dispositivo</th><th>Avance</th>${MODS.map(m => `<th class="c" title="${esc(m.titulo)}">M${m.n}</th>`).join("")}<th class="c">Final</th><th>Simulador</th><th>Curso virtual</th><th>Supervisión</th><th>Pendientes</th></tr></thead><tbody id="dtb">${filas || `<tr><td colspan="${MODS.length + 9}" class="muted">Todavía no hay encuestadores registrados.</td></tr>`}</tbody></table></div></div>
+   <div class="tw"><table class="tdoc"><thead><tr><th>Encuestador/a</th><th>Departamento</th><th>Dispositivo</th><th>Avance</th>${MODS.map(m => `<th class="c" title="${esc(m.titulo)}">M${m.n}</th>`).join("")}<th class="c">Final</th><th>Simulador</th><th>Curso virtual</th><th>Supervisión</th><th>QC Supervisión</th><th>QC Gabinete</th><th>Pendientes</th></tr></thead><tbody id="dtb">${filas || `<tr><td colspan="${MODS.length + 11}" class="muted">Todavía no hay encuestadores registrados.</td></tr>`}</tbody></table></div></div>
   <h2>Preguntas con más errores</h2><div class="card">${sinIntentos ? "Error al consultar los intentos. Actualizá el panel." : dificiles.length ? `<ol>${dificiles.map(([k, v]) => `<li>${esc(k)} <span class="muted">· ${Math.round(v.mal / v.n * 100)}% de error en ${v.n} respuestas</span></li>`).join("")}</ol><p class="muted" style="margin:0">Útil para decidir qué reforzar en la capacitación presencial.</p>` : '<span class="muted">Se mostrará cuando haya al menos dos respuestas por pregunta.</span>'}</div>`;
 }
 function bindDocente() {
@@ -504,9 +561,9 @@ function bindDocente() {
   const filtrar = () => { FILTRO = $("#dq").value.toLowerCase(); $$("#dtb tr[data-f]").forEach(r => r.hidden = !r.dataset.f.includes(FILTRO)); };
   $("#dq")?.addEventListener("input", filtrar); if ($("#dq") && FILTRO) filtrar();
   $("#csv")?.addEventListener("click", () => {
-    const cab = ["apellidos", "nombres", "cedula", "email", "telefono", "departamento", "equipo", "supervisor", "dispositivo", "avance_pct", ...Object.keys(D.quizzes).map(id => "quiz_" + id), "final", ...control.ids.flatMap(id => [id+"_mejor",id+"_intentos",id+"_fecha"]), "cumple_requisitos", "validado_supervision", "pendientes"];
+    const cab = ["apellidos", "nombres", "cedula", "email", "telefono", "departamento", "equipo", "supervisor", "dispositivo", "avance_pct", ...Object.keys(D.quizzes).map(id => "quiz_" + id), "final", ...control.ids.flatMap(id => [id+"_mejor",id+"_intentos",id+"_fecha"]), "cumple_requisitos", "validado_supervision", "qc_supervision", "qc_gabinete", "pendientes"];
     const csvq = v => `"${String(v ?? "").replace(/^\s*[=+@-]/, x => "'" + x).replace(/"/g, '""')}"`;
-    const filas = ALUMNOS.map(a => { const e = estadoAlumno(a), p = a.perfil; return [p.apellidos, p.nombres, p.cedula, p.email, p.telefono, p.departamento, p.equipo, p.supervisor, p.dispositivo, Math.round(e.pct * 100), ...Object.keys(D.quizzes).map(id => e.st.quiz[id]?.mejor ?? ""), e.st.quiz.final?.mejor ?? "", ...control.ids.flatMap(id => { const x = e.st.sim[id]; return [x?.mejor, x?.intentos, x?.fecha]; }), e.cert ? "si" : "no", e.cert && a.oficial.validado ? "si" : "no", pendientes(e.st)].map(csvq).join(","); });
+    const filas = ALUMNOS.map(a => { const e = estadoAlumno(a), p = a.perfil; return [p.apellidos, p.nombres, p.cedula, p.email, p.telefono, p.departamento, p.equipo, p.supervisor, p.dispositivo, Math.round(e.pct * 100), ...Object.keys(D.quizzes).map(id => e.st.quiz[id]?.mejor ?? ""), e.st.quiz.final?.mejor ?? "", ...control.ids.flatMap(id => { const x = e.st.sim[id]; return [x?.mejor, x?.intentos, x?.fecha]; }), e.cert ? "si" : "no", e.cert && a.oficial.validado ? "si" : "no", ...Object.keys(talleres).map(k=>notaCalidad(e.st,k)), pendientes(e.st)].map(csvq).join(","); });
     descargar(`avance_encuestadores_${new Date().toISOString().slice(0, 10)}.csv`, "﻿" + [cab.join(","), ...filas].join("\n"));
   });
 }
@@ -533,6 +590,7 @@ async function render() {
   if (ES_DOC && PERFIL?.virtual && !a) { location.hash = "#/docente"; return; }
   if (!USER && a === "invitado") { setInv(true); location.hash = "#/"; return; }
   if (!USER && (a === "acceso" || a === "registro")) setInv(false);
+  if (!USER && a === "calidad") setInv(true);
   syncSim();
   const invitado = !USER && INV;
   if (!USER && !invitado) { guest = true; if (a === "registro") { html = vRegistro(); bind = bindRegistro; crumb = "Crear cuenta"; } else { html = vAcceso(); bind = bindAcceso; crumb = "Ingresar"; } }
@@ -547,6 +605,7 @@ async function render() {
       case "quiz": html = vQuiz(b); crumb = b === "final" ? "Evaluación final" : `Quiz ${b}`; bind = () => bindQuiz(b); break;
       case "final": html = vFinal(); crumb = "Evaluación final"; break;
       case "notas": html = await vNotas(); crumb = "Mi avance"; break;
+      case "calidad": html = vCalidad(b); crumb = "Control de calidad"; bind = () => $("#qc")?.addEventListener("submit", e => corregirCalidad(e,b)); break;
       case "recursos": html = vRecursos(); crumb = "Recursos"; bind = bindRecursos; break;
       case "simulador": html = await vSimulador(); crumb = "Simulador del RUE"; break;
       case "perfil": html = vPerfil(); crumb = "Mi perfil"; bind = bindPerfil; break;
