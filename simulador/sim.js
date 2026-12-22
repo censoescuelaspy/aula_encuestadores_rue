@@ -510,7 +510,10 @@ function pintar() {
   document.body.classList.toggle("sin-ayuda", !UI.ayudas);
   $("#bAyuda").setAttribute("aria-pressed", String(UI.ayudas));
   if (!EJ) { $("#root").innerHTML = vInicio(); return; }
-  $("#prEj").textContent = `${modo.toUpperCase()} · ${EJ.titulo}`;
+  const prueba = cuenta.startsWith("prueba:");
+  $("#prEj").textContent = `${prueba ? "PRUEBA DE SUPERVISIÓN · " : ""}${modo.toUpperCase()} · ${EJ.titulo}`;
+  // En el entorno privado se ensaya la ficha, sin simular el ingreso del censista.
+  if (prueba && examen) ST.logged = true;
   $("#bFicha").hidden = !EJ.ficha; $("#bFin").hidden = LIBRE || !ST.logged;
   if (!ST.logged) { $("#root").innerHTML = vLogin(); bindLogin(); return; }
   $("#root").innerHTML = vApp();
