@@ -34,6 +34,12 @@ Para una vista de un solo archivo del aula: `python tools/build_preview.py` (gen
 3. GitHub Pages ya publica `site/` con `.github/workflows/pages.yml` en cada push a `main`.
 
 ## Control de aprobación
+## Pruebas privadas de supervisión
+
+Con una cuenta verificada y autorizada en docentes, los dos simuladores entran automáticamente en modo de prueba. Abrí un examen desde el aula, entregalo y volvé en la misma pestaña. Revisá «Mis pruebas de supervisión» y actualizá el panel. Solo se confirma una lectura del servidor. Si falla la sincronización, reintentá en el mismo navegador sin borrar el almacenamiento.
+
+Firestore guarda los resúmenes por ejercicio en pruebas_supervision/{uid}, sin matrícula, progreso, respuestas de quiz ni calificación oficial. No se incluyen en estadísticas ni CSV. Aplicar firebase/rue.rules antes de publicar.
+
 Ejecutar `node tests/avance.mjs` después del build. Se exigen 11 lecciones, 11 quizzes, seis casos, cuatro exámenes del simulador iniciados desde la cuenta, declaración de entrega del simulacro y examen final. Mínimo 80 % en cada prueba. Volver al aula después del simulador para sincronizar. Las marcas antiguas sin nota no cuentan. Las demás prácticas son de apoyo.
 
 Los resultados se calculan en el navegador. La supervisión debe contrastar las evidencias antes de validar o revocar la aprobación virtual. El CSV completo distingue ambos estados. El panel territorial agrupa por destino declarado, no certifica equipos habilitados. No usar datos personales en demo ni publicar exportaciones.

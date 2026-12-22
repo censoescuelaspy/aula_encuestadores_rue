@@ -2,7 +2,7 @@
    Derivada del aula virtual del curso de Visualización de Datos (FACET-UNC): misma capa de datos (backend.js),
    mismos estilos y efectos; vistas adaptadas a lecciones paso a paso, quizzes, casos de práctica y constancia. */
 import { talleres, evaluarCalidad } from "./calidad.mjs";
-import { seguimiento } from "./avance.mjs";
+import { seguimiento, sincronizarPruebas } from "./avance.mjs";
 import { crearBackend, msgError } from "./backend.js";
 import { heroHtml, afterRender, initFx } from "./fx.js";
 (async () => {
@@ -89,8 +89,37 @@ function descargar(nombre, texto, mime = "text/csv") {
 
 /* ---------- simulador del RUE (página aparte, resultados en este navegador) ---------- */
 const SIM_URL = "../simulador/", PLANOS_URL = "../planos/";
-const simRes = () => S.sim;
-function syncSim() {
+const prueba = () => ES_DOC && USER?.emailVerified && B.modo === "firebase";
+let pruebas = {}, errorPrueba = false;
+const estadoSim = () => prueba() ? {sim:pruebas.sim || {}} : S;
+function panelPruebas(detalle=false) {
+  if (!prueba()) return "";
+  const fecha = pruebas.actualizado?.toDate?.().toLocaleString("es-PY",{timeZone:"America/Asuncion"});
+  return `<section class="card note"><h2>Mis pruebas de supervisión</h2>
+    <p>Solo para tu cuenta. No cuentan para estadísticas, CSV ni certificados. Entregá en modo Examen y volvé al aula.</p>
+    <p role="status">${errorPrueba ? "Sin confirmación de Firebase. Volvé a actualizar con conexión." :
+      fecha ? "Confirmado por Firebase · " + esc(fecha) + " (Asunción)" : "Sin pruebas guardadas en Firebase."}</p>
+    ${detalle && !errorPrueba ? `<h3>RUE</h3>${simDetalle(estadoSim())}<h3>Magicplan</h3>${detallePlanos(estadoSim())}` : ""}
+    <div class="row"><a href="#/simulador">Probar RUE</a><a href="#/planos">Probar Magicplan</a>
+    <a href="#/docente">Panel de supervisión</a></div></section>`;
+}
+async function syncSim(tk) {
+  if (prueba()) {
+    const uid = USER.uid, cuenta = "prueba:" + uid, key = "rue_sim_v2:" + cuenta;
+    try {
+      sessionStorage.setItem("rue_sim_actual", cuenta);
+      sessionStorage.removeItem("rue_sim_enlace");
+      const original = localStorage.getItem(key);
+      const datos = await sincronizarPruebas(B, uid, control, JSON.parse(original || "{}"));
+      if (tk !== renderTk || uid !== USER?.uid) return;
+      if (original === localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify(datos.sim || {}));
+      pruebas = datos;
+      errorPrueba = false;
+    } catch {
+      if (tk === renderTk) { pruebas = {}; errorPrueba = true; }
+    }
+    return;
+  }
   const cuenta = USER?.emailVerified && PERFIL && !PERFIL.virtual ? B.modo + ":" + USER.uid : "invitado";
   try {
     sessionStorage.setItem("rue_sim_actual", cuenta);
@@ -137,34 +166,35 @@ function csvPlanos(st) {
 }
 
 async function vPlanos() {
+  const estado = estadoSim();
   const SIM = await cargarSimDatos();
   const tarjetas = SIM ? SIM.EJERCICIOS.map(e=>{
     const id = "plano_"+e.id;
     return `<section class="card"><span class="tag">${esc(e.id.toUpperCase())} · ${esc(e.nivel)}</span>
       <h3>${esc(e.titulo)}</h3><p>${esc(e.resumen)}</p>
-      <p>Plano: ${esc(simNota(S.sim[id]))} ${control.simOk(S,id)?"✅":""}</p>
+      <p>Plano: ${esc(simNota(estado.sim[id]))} ${control.simOk(estado,id)?"✅":""}</p>
       ${simEnlaces(e.id, PLANOS_URL)}
-      <p class="muted">RUE: ${esc(simNota(S.sim[e.id]))}</p><a href="${SIM_URL}?ej=${esc(e.id)}&amp;modo=examen">Abrir examen RUE de esta escuela</a></section>`;
+      <p class="muted">RUE: ${esc(simNota(estado.sim[e.id]))}</p><a href="${SIM_URL}?ej=${esc(e.id)}&amp;modo=examen">Abrir examen RUE de esta escuela</a></section>`;
   }).join("") : `<p>No se pudieron cargar las escuelas. Revisá tu conexión y recargá la página.</p>`;
   return `<h1>Simulador de planos · Magicplan</h1>
     <p class="sub">Dibujá la escuela, ubicá los ambientes y vinculá las fotos. Esta práctica del aula no sustituye la aplicación Magicplan ni envía datos al MEC.</p>
-    <div class="card note"><b>${resumenPlanos(S)}</b><p>Empezá con guía y practicá sin nota. Cada examen requiere ${UMBRAL} % y ningún error crítico. Se evalúa por separado y no cambia la constancia general.</p>
-    ${!USER || PERFIL?.virtual ? `<b>Sin matrícula activa en esta vista:</b> la práctica no acredita avance. ${!USER ? '<a href="#/acceso">Ingresar</a>' : ''}` :
+    <div class="card note"><b>${resumenPlanos(estado)}</b><p>Empezá con guía y practicá sin nota. Cada examen requiere ${UMBRAL} % y ningún error crítico. Se evalúa por separado y no cambia la constancia general.</p>
+    ${prueba() ? panelPruebas() : !USER || PERFIL?.virtual ? `<b>Sin matrícula activa en esta vista:</b> la práctica no acredita avance. ${!USER ? '<a href="#/acceso">Ingresar</a>' : ''}` :
     `Volvé al aula al terminar para registrar tu nota. ${B.modo==="demo"?"En demostración se guarda solo en este navegador.":"Esperá a que se sincronice antes de cambiar de dispositivo."}`}</div>
     <p>Para comparar con el <a href="#/simulador">simulador RUE</a>, guardá la ficha del examen de la misma escuela en este navegador. El cruce es informativo y no condiciona tu nota.</p>
     <div class="grid">${tarjetas}</div>`;
 }
 
 async function vSimulador() {
-  const SIM = await cargarSimDatos(), r = simRes();
+  const SIM = await cargarSimDatos(), r = estadoSim().sim;
   const tarjetas = SIM ? SIM.EJERCICIOS.map(e => { const x = r[e.id];
     return `<div class="card"><span class="tag">${esc(e.nivel)}</span><h3 style="margin:.4rem 0 .2rem">${esc(e.titulo)}</h3><p class="muted" style="margin:0 0 .5rem">${esc(e.resumen)}</p>
-      <div class="muted">${esc(simNota(x))} ${control.simOk(S,e.id) ? "✅" : ""}</div>${simEnlaces(e.id)}</div>`; }).join("")
+      <div class="muted">${esc(simNota(x))} ${control.simOk(estadoSim(),e.id) ? "✅" : ""}</div>${simEnlaces(e.id)}</div>`; }).join("")
     : `<div class="card">No se pudo cargar la lista de ejercicios. <a href="${SIM_URL}">Abrí el simulador</a>.</div>`;
   return `<h1>🖥️ Simulador del RUE</h1><p><a href="#/planos">Dibujar estas escuelas en el simulador de planos</a></p>
   <p class="sub">Una copia de práctica de las pantallas del RUE para ensayar la carga del Relevamiento de Infraestructura antes de salir a campo.</p>
   <div class="card note"><b>Cómo funciona.</b> Cada ejercicio trae una <b>ficha de campo</b> de una escuela ficticia. Ingresás con el usuario de práctica, cargás los datos como en el sistema real, guardás cada módulo y pedís la corrección. Los modos con guía y práctica no acreditan avance. Solo cuenta el examen: mínimo ${UMBRAL} % en cada uno de los cuatro ejercicios, sin omisiones esenciales ni errores críticos. Las notas anteriores a esta versión se conservan como histórico y no acreditan el módulo ${N_CASOS}.
-  <div class="muted" style="margin-top:.4rem">${!USER || PERFIL?.virtual ? "Sin matrícula: podés practicar, pero no registrar notas." : "Volvé al aula después de cada ejercicio para registrar la nota. " + (B.modo === "demo" ? "Solo en este navegador, no hay seguimiento remoto." : "Esperá a sincronizar antes de cambiar de dispositivo.")}</div></div>
+  <div class="muted" style="margin-top:.4rem">${prueba() ? panelPruebas() : !USER || PERFIL?.virtual ? "Sin matrícula: podés practicar, pero no registrar notas." : "Volvé al aula después de cada ejercicio para registrar la nota. " + (B.modo === "demo" ? "Solo en este navegador, no hay seguimiento remoto." : "Esperá a sincronizar antes de cambiar de dispositivo.")}</div></div>
   <div class="grid">${tarjetas}
     <div class="card"><span class="tag">Sin nota</span><h3 style="margin:.4rem 0 .2rem">Modo libre</h3><p class="muted" style="margin:0 0 .5rem">Recorré todas las pantallas para conocerlas, sin ficha ni corrección.</p><a class="btn sm sec" href="${SIM_URL}?ej=libre">Abrir</a></div></div>
   ${SIM && MOSTRAR_PENDIENTES ? `<h2>⚠ Supuestos del simulador</h2><div class="card"><ul style="margin:0;padding-left:1.2rem">${SIM.SUPUESTOS.map(x => `<li>${esc(x)}</li>`).join("")}</ul></div>` : ""}`;
@@ -613,6 +643,7 @@ async function vDocente() {
     ${MODS.map(m => `<td class="c">${m.quizIds.length ? m.quizIds.filter(id => D.quizzes[id].tipo === "quiz").map(id => e.st.quiz[id] ? `<span class="${aprobado(id, e.st) ? "ok" : "bad"}">${esc(e.st.quiz[id].mejor)}</span>` : "–").join("") || `${m.quizIds.filter(id => aprobado(id, e.st)).length}/${m.quizIds.length}` : "–"}</td>`).join("")}
     <td class="c">${e.st.quiz.final ? `<span class="${aprobado("final", e.st) ? "ok" : "bad"}">${esc(e.st.quiz.final.mejor)}</span>` : "–"}</td><td>${simDetalle(e.st)}</td><td>${detallePlanos(e.st)}</td><td>${e.cert ? "Cumple" : "En curso"}</td><td>${control.validacionActual(e.st,a.oficial) && e.cert ? "Validado" : "Sin validar"} ${e.cert || control.validacionActual(e.st,a.oficial) ? `<button type="button" class="btn sec sm" data-validar="${i}">${control.validacionActual(e.st,a.oficial) ? "Revocar" : "Validar"}</button>` : ""}</td>${Object.keys(talleres).map(k=>`<td>${notaCalidad(e.st,k)}</td>`).join("")}<td><details><summary>${control.pendientes(e.st).length} pendientes</summary>${esc(pendientes(e.st))}</details></td></tr>`; }).join("");
   return `<h1>🧑‍🏫 Panel de supervisión</h1>${demoBanner()}<a class="btn sec" href="#/planos">Planos</a> <a class="btn sec" href="#/calidad">Control de calidad</a> <button class="btn sec" id="recargar">Actualizar resultados</button><p class="sub">Avance de los encuestadores registrados. Los números de cada módulo son el mejor porcentaje del quiz (M11: calidad del dato). Planos se evalúa aparte; el cruce con el RUE simulado es informativo. Las columnas QC indican el último resultado por ruta, independiente del curso general.</p>
+  ${panelPruebas(true)}
   <div class="kpis"><div class="card"><div class="muted">Encuestadores registrados</div><div class="big">${n}</div></div>
    <div class="card"><div class="muted">Avance promedio</div><div class="big">${Math.round(prom * 100)}%</div></div>
    <div class="card"><div class="muted">Cumplen requisitos virtuales</div><div class="big">${certs}</div></div></div>
@@ -669,7 +700,8 @@ async function render() {
   if (!USER && a === "invitado") { setInv(true); location.hash = "#/"; return; }
   if (!USER && (a === "acceso" || a === "registro")) setInv(false);
   if (!USER && ["calidad","simulador","planos"].includes(a)) setInv(true);
-  syncSim();
+  await syncSim(tk);
+  if (tk !== renderTk) return;
   const invitado = !USER && INV;
   if (!USER && !invitado) { guest = true; if (a === "registro") { html = vRegistro(); bind = bindRegistro; crumb = "Crear cuenta"; } else { html = vAcceso(); bind = bindAcceso; crumb = "Ingresar"; } }
   else if (necesitaVerificar()) { guest = true; html = vVerificar(); bind = bindVerificar; crumb = "Verificar correo"; }

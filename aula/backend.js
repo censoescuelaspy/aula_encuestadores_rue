@@ -61,6 +61,13 @@ async function crearFirebase(cfg) {
     },
     actualizarAlumno: (uid, campos) => fb.setDoc(fb.doc(db, "usuarios", uid), { ...campos, actualizado: fb.serverTimestamp() }, { merge: true }),
     cambiarEstadoMatricula: (uid, activa) => fb.setDoc(fb.doc(db, "usuarios", uid), { matriculaActiva: activa, bajaFecha: activa ? null : fb.serverTimestamp(), actualizado: fb.serverTimestamp() }, { merge: true }),
+    async leerPruebas(uid) {
+      const snap = await fb.getDoc(fb.doc(db, "pruebas_supervision", uid));
+      if (snap.metadata.fromCache || snap.metadata.hasPendingWrites) throw Error("Sin confirmación del servidor");
+      return snap.data() || {};
+    },
+    guardarPruebas: (uid, sim) => fb.setDoc(fb.doc(db, "pruebas_supervision", uid),
+      {sim, actualizado: fb.serverTimestamp()}, {merge:true}),
     cargarProgreso: uid => get("progreso", uid),
     guardarProgreso: (uid, p) => fb.setDoc(fb.doc(db, "progreso", uid), { ...p, actualizado: fb.serverTimestamp() }),
     async cargarCalificaciones(uid) { const d = await get("calificaciones", uid); return {...d?.oficial, fechaMs:d?.actualizado?.toMillis?.() ?? 0}; },

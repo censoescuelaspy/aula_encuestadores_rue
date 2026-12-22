@@ -51,6 +51,7 @@ function iniciar(ej) {
   $("datos").innerHTML=tabla(base);
   $("cuenta").textContent=(cuenta==="invitado"?"Invitado · sin acreditación. ":examen?"Volvé al aula para sincronizar tu nota. ":"Entrenamiento sin nota. ")+
     "Guardá cada elemento. Tolerancia: 1 cm. Cualquier diferencia crítica limita la nota a 79 %. El cruce RUE se informa aparte.";
+  if (cuenta.startsWith("prueba:")) $("cuenta").textContent="Prueba de supervisión · sin acreditación. Volvé al aula para confirmar el examen en Firebase.";
   $("fin").textContent=examen?"Entregar examen":"Corregir plano";
   $("rue").href="../simulador/?ej="+ej.id+"&modo="+modo;
   $("rue").onclick=()=>{if(vigente())sessionStorage.setItem("rue_sim_enlace",cuenta)};

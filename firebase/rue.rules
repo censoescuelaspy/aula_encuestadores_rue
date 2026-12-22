@@ -31,6 +31,14 @@ service cloud.firestore {
     && own(request.resource.data.uid)
     && getAfter(/databases/$(database)/documents/usuarios/$(request.auth.uid)).data.cedula == ci;
   }
+  match /pruebas_supervision/{uid} {
+   allow get: if own(uid) && supervisor();
+   allow create, update: if own(uid) && supervisor()
+    && request.resource.data.keys().hasOnly(['sim','actualizado'])
+    && request.resource.data.actualizado == request.time
+    && request.resource.data.sim is map
+    && request.resource.data.sim.keys().hasOnly(['e1','e2','e3','e4','plano_e1','plano_e2','plano_e3','plano_e4']);
+  }
   match /progreso/{uid} {
    allow read: if own(uid) || supervisor();
    allow create, update: if enrolled(uid) && request.resource.data.keys().hasOnly(['done','quiz','sim','leccion','actualizado'])

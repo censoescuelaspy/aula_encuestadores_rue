@@ -1,5 +1,28 @@
 // Una sola regla para participante, panel y CSV. Los checks antiguos del
 // simulador no son nominativos y no sustituyen una nota por cuenta.
+// Las pruebas se comparan con el servidor, sin reutilizar el progreso del curso.
+export async function sincronizarPruebas(backend, uid, control, local) {
+  const remoto = await backend.leerPruebas(uid);
+  const estado = {done:{}, sim:{}};
+  control.fusionar(estado, remoto.sim || {});
+  const anteriores = {...estado.sim};
+  if (control.fusionar(estado, local)) {
+    const cambios = Object.fromEntries(Object.entries(estado.sim).filter(([id,r]) =>
+      control.vigente(r) && r !== anteriores[id]));
+    if (Object.keys(cambios).length) {
+      await backend.guardarPruebas(uid, cambios);
+      const confirmado = await backend.leerPruebas(uid);
+      for (const [id,r] of Object.entries(cambios)) {
+        const leido = confirmado.sim?.[id];
+        if (!control.vigente(leido) || ["fecha","intentos","ultimo","mejor","segundos"].some(k=>leido[k]!==r[k]))
+          throw Error("Resultado no confirmado");
+      }
+      return confirmado;
+    }
+  }
+  return remoto;
+}
+
 export function seguimiento(D) {
   const sims = D.modulos.flatMap(m => m.actividades.filter(a => a.tipo === "sim"));
   const ids = sims.map(a => a.id.slice(4));

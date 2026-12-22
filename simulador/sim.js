@@ -458,7 +458,7 @@ function finalizar() {
   }
   const malas = R.filas.filter(f => !f.ok), aprobado = R.pct >= UMBRAL;
   dialogo("Resultado del ejercicio", `
-    <p>${!examen ? "Entrenamiento sin nota." : cuenta === "invitado" ? "Práctica sin cuenta. Iniciá el ejercicio desde el aula para registrar tu nota." : "Volvé al aula para incorporar esta nota a tu avance."}</p>
+    <p>${!examen ? "Entrenamiento sin nota." : cuenta.startsWith("prueba:") ? "Prueba de supervisión sin acreditación. Volvé al aula para confirmar el resultado en Firebase." : cuenta === "invitado" ? "Práctica sin cuenta. Iniciá el ejercicio desde el aula para registrar tu nota." : "Volvé al aula para incorporar esta nota a tu avance."}</p>
     <div class="res-score ${aprobado ? "ok" : "mal"}">${R.pct} %</div>
     <div>${aprobado ? "Objetivo alcanzado." : `Todavía no alcanza el ${UMBRAL} %. Revisá los errores, corregí y volvé a finalizar.`}
       ${examen?`Mejor examen: <b>${res[EJ.id].mejor} %</b> · intento ${res[EJ.id].intentos}.`:""}
