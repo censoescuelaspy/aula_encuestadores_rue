@@ -297,7 +297,7 @@ function bindQuiz(id) {
     catch (er) { boton.disabled = false; $("#qmsg").textContent = `No se guardaron las respuestas: ${msgError(er)}. Volvé a intentar.`; return; }
     if (USER?.uid !== autor) return;
     const q = S.quiz[id] || { mejor: 0, intentos: [] };
-    q.intentos.push({ id: intento.id, t: intento.fecha, pct }); q.mejor = Math.max(q.mejor, pct); S.quiz[id] = q; flush();
+    q.intentos.push({ id: intento.id, t: intento.fecha, pct }); q.mejor = Math.max(q.mejor, pct); S.quiz[id] = q; await flush();
     z.hecho = true; render(); window.scrollTo({ top: 0, behavior: "smooth" });
   });
 }
@@ -310,16 +310,18 @@ function vFinal() {
 }
 
 /* ---------- avance y constancia ---------- */
-function vNotas() {
+async function vNotas() {
+  let oficial;
+  try { oficial = await B.cargarCalificaciones(USER.uid); } catch { oficial = null; }
   const cert = certificado(), fecha = new Date().toLocaleDateString("es-PY", { dateStyle: "long" });
   const filas = MODS.map(m => { const p = progMod(m); return `<tr><td>${m.n}. ${esc(m.corto)}</td><td>${S.done["lec_" + m.n] ? "✅" : "⬜"}</td><td>${m.actividades.filter(a => S.done[a.id]).length}/${m.actividades.length}</td><td>${m.quizIds.map(id => S.quiz[id] ? `${S.quiz[id].mejor}%${aprobado(id) ? " ✅" : ""}` : "–").join(" · ") || "–"}</td><td>${Math.round(p.pct * 100)}%</td></tr>`; }).join("");
   return `<h1>Mi avance y constancia</h1><p class="sub">${esc(nombreCompleto(PERFIL))}${PERFIL?.cedula ? ` · C.I. ${esc(PERFIL.cedula)}` : ""}</p>
   <div class="kpis"><div class="card"><div class="muted">Avance</div><div class="big">${Math.round(progTotal() * 100)}%</div>${bar(progTotal())}</div>
    <div class="card"><div class="muted">Evaluación final</div><div class="big">${S.quiz.final ? S.quiz.final.mejor + "%" : "–"}</div></div>
-   <div class="card"><div class="muted">Estado</div><div class="big" style="font-size:1.3rem">${cert ? "Requisitos cumplidos ✅" : "En curso"}</div></div></div>
+   <div class="card"><div class="muted">Estado</div><div class="big" style="font-size:1.3rem">${!cert ? "En curso" : oficial?.validado ? "Aprobado por supervisión" : oficial ? "Pendiente de validación" : "Validación no disponible"}</div></div></div>
   <div class="card"><b>Simulador obligatorio (mínimo 80 % en cada ejercicio)</b><p>${esc(simResumen(S))}</p>Si solo tenías marcas antiguas sin nota individual, repetí los ejercicios desde el aula.</div><h2>Detalle por módulo</h2><div class="card tw"><table><thead><tr><th>Módulo</th><th>Lección</th><th>Actividades</th><th>Quiz / casos (mejor)</th><th>Avance</th></tr></thead><tbody>${filas}</tbody></table></div>
   ${cert ? `<div class="card constancia"><div class="cons-top"><span class="logo">RUE</span><div><b>CONSTANCIA DEL CURSO VIRTUAL</b><div class="muted">${esc(C.programa)}</div></div></div>
-    <p>Constancia automática sujeta a validación de supervisión, sin habilitación de campo. Se deja constancia de que <b>${esc(nombreCompleto(PERFIL))}</b>${PERFIL?.cedula ? `, C.I. N.º ${esc(PERFIL.cedula)},` : ""} completó el curso <b>${esc(C.curso)}</b>, aprobó los quizzes de los ${MODS.length} módulos, los seis casos, los tres ejercicios del simulador y la evaluación final con <b>${S.quiz.final.mejor}%</b>.</p>
+    <p>${oficial?.validado ? "Aprobación virtual validada por supervisión." : "Resumen automático sin validación acreditada."} Se deja constancia de que <b>${esc(nombreCompleto(PERFIL))}</b>${PERFIL?.cedula ? `, C.I. N.º ${esc(PERFIL.cedula)},` : ""} completó el curso <b>${esc(C.curso)}</b>, aprobó los quizzes de los ${MODS.length} módulos, los seis casos, los tres ejercicios del simulador y la evaluación final con <b>${S.quiz.final.mejor}%</b>.</p>
     <p class="muted">Emitida el ${esc(fecha)} · No habilita para campo. Referencia: ${esc((USER.uid || "").slice(-8).toUpperCase())}</p>
     ${MOSTRAR_PENDIENTES ? '<p class="muted">Constancia de prueba del borrador: el formato oficial y la firma están por definir.</p>' : ""}</div>
     <div class="row noprint"><button class="btn" onclick="window.print()">🖨 Imprimir o guardar en PDF</button></div>`
@@ -368,18 +370,19 @@ function leerPerfil() {
 const medidor = `<div class="muted" id="pwhint">Mínimo 8 caracteres, con letras y números.</div>`;
 function vAcceso() {
   return `<div class="auth"><div class="brand-big"><span class="logo">RUE</span><div><h1 style="margin:0">Aula de encuestadores</h1><div class="muted">Magicplan · Instrumento RUE</div></div></div>${demoBanner()}
+  ${B.modo === "firebase" ? '<p class="note">Registro en línea. Verificá tu correo para guardar el avance. Las prácticas de demostración no se transfieren.</p>' : ""}
   <div class="card"><h2 style="margin-top:0">Ingresar</h2>
    <form id="lf"><label for="le">Correo electrónico</label><input type="email" id="le" required autocomplete="username"><label for="lp">Contraseña</label><input type="password" id="lp" required autocomplete="current-password">
-   <div class="row" style="margin-top:1rem"><button class="btn" type="submit">Ingresar</button><button class="btn sec" type="button" id="gb" ${B.modo === "firebase" ? "hidden disabled" : ""}>Ingresar con Google</button></div></form>
+   <div class="row" style="margin-top:1rem"><button class="btn" type="submit">Ingresar</button>${B.modo === "demo" ? '<button class="btn sec" type="button" id="gb">Simular ingreso con Google</button>' : ""}</div></form>
    <p style="margin:1rem 0 0"><a href="#" id="olv">¿Olvidaste tu contraseña?</a></p>
    <form id="rf" hidden style="margin-top:.6rem"><label for="re">Te enviaremos un enlace para restablecerla</label><input type="email" id="re" required placeholder="tu correo registrado"><div class="row" style="margin-top:.6rem"><button class="btn sec" type="submit">Enviar enlace</button></div></form><div id="rmsg" class="muted" role="status"></div></div>
-  <div class="card"><b>¿Primera vez?</b> Creá tu cuenta con tus datos. <a class="btn" href="#/registro" style="margin-left:.5rem">Crear cuenta</a></div>
+  <div class="card"><b>¿Primera vez?</b> Creá tu cuenta del aula con una contraseña exclusiva. No uses la de Gmail ni la del RUE. <a class="btn" href="#/registro" style="margin-left:.5rem">Crear cuenta</a></div>
   <div class="card"><b>¿Solo querés mirar?</b> Entrá como invitado para recorrer las lecciones. <a class="btn sec" href="#/invitado" style="margin-left:.5rem">👀 Entrar como invitado</a></div></div>`;
 }
 function bindAcceso() {
   $("#lf").addEventListener("submit", async e => { e.preventDefault(); const b = e.submitter; b.disabled = true;
     try { await B.ingresar($("#le").value.trim(), $("#lp").value); USER = B.actual(); await cargarSesion(); render(); } catch (er) { aviso(msgError(er), "bad"); } b.disabled = false; });
-  $("#gb").addEventListener("click", async () => { try { await B.ingresarGoogle(); } catch (er) { aviso(msgError(er), "bad"); } });
+  $("#gb")?.addEventListener("click", async () => { try { await B.ingresarGoogle(); } catch (er) { aviso(msgError(er), "bad"); } });
   $("#olv").addEventListener("click", e => { e.preventDefault(); $("#rf").hidden = !$("#rf").hidden; $("#re").value = $("#le").value; });
   $("#rf").addEventListener("submit", async e => { e.preventDefault();
     try { const r = await B.recuperar($("#re").value.trim()); $("#rmsg").textContent = r.demo || "Si el correo está registrado, te enviamos un enlace. Revisá también la carpeta de spam."; }
@@ -461,7 +464,7 @@ async function vDocente() {
   const ests = ALUMNOS.map(estadoAlumno), n = ALUMNOS.length;
   const prom = n ? ests.reduce((s, e) => s + e.pct, 0) / n : 0, certs = ests.filter(e => e.cert).length;
   // Preguntas con más errores: ayudan a detectar qué hay que reforzar en la capacitación presencial.
-  let intentos = []; try { intentos = await B.listarIntentosQuiz(); } catch {}
+  let intentos = [], sinIntentos = false; try { intentos = await B.listarIntentosQuiz(); } catch { sinIntentos = true; }
   const err = Object.create(null); intentos.forEach(t => (t.respuestas || []).forEach(r => { if (typeof r?.pregunta !== "string") return; const k = r.pregunta; err[k] = err[k] || { n: 0, mal: 0 }; err[k].n++; if (!r.acierto) err[k].mal++; }));
   const dificiles = Object.entries(err).filter(([, v]) => v.n >= 2).sort((a, b) => b[1].mal / b[1].n - a[1].mal / a[1].n).slice(0, 8);
   const zonas = DEPTOS.map(d => {
@@ -483,7 +486,7 @@ async function vDocente() {
   <div class="tw"><table><thead><tr><th>Destino</th><th>Inscritos</th><th>Cumplen requisitos</th><th>En curso</th></tr></thead><tbody>${zonas}</tbody></table></div></details>
   <div class="card"><div class="row" style="justify-content:space-between"><input type="text" id="dq" placeholder="Buscar por nombre, cédula, departamento o equipo…" style="flex:1;min-width:220px" value="${esc(FILTRO)}"><button class="btn sec" id="csv">⬇ CSV completo</button></div>
    <div class="tw"><table class="tdoc"><thead><tr><th>Encuestador/a</th><th>Departamento</th><th>Dispositivo</th><th>Avance</th>${MODS.map(m => `<th class="c" title="${esc(m.titulo)}">M${m.n}</th>`).join("")}<th class="c">Final</th><th>Simulador</th><th>Curso virtual</th><th>Supervisión</th><th>Pendientes</th></tr></thead><tbody id="dtb">${filas || `<tr><td colspan="${MODS.length + 9}" class="muted">Todavía no hay encuestadores registrados.</td></tr>`}</tbody></table></div></div>
-  <h2>Preguntas con más errores</h2><div class="card">${dificiles.length ? `<ol>${dificiles.map(([k, v]) => `<li>${esc(k)} <span class="muted">· ${Math.round(v.mal / v.n * 100)}% de error en ${v.n} respuestas</span></li>`).join("")}</ol><p class="muted" style="margin:0">Útil para decidir qué reforzar en la capacitación presencial.</p>` : '<span class="muted">Se mostrará cuando haya al menos dos respuestas por pregunta.</span>'}</div>`;
+  <h2>Preguntas con más errores</h2><div class="card">${sinIntentos ? "Error al consultar los intentos. Actualizá el panel." : dificiles.length ? `<ol>${dificiles.map(([k, v]) => `<li>${esc(k)} <span class="muted">· ${Math.round(v.mal / v.n * 100)}% de error en ${v.n} respuestas</span></li>`).join("")}</ol><p class="muted" style="margin:0">Útil para decidir qué reforzar en la capacitación presencial.</p>` : '<span class="muted">Se mostrará cuando haya al menos dos respuestas por pregunta.</span>'}</div>`;
 }
 function bindDocente() {
   if (!ES_DOC) return;
@@ -513,7 +516,7 @@ async function cargarSesion() {
   clearTimeout(tmr); tmr = null;
   Object.keys(QZ).forEach(id => delete QZ[id]);
   PERFIL = null; ES_DOC = false; S = empty();
-  if (!USER) return;
+  if (!USER || !USER.emailVerified) return;
   try {
     ES_DOC = await B.esDocente(USER);
     const perfil = await B.cargarPerfil(USER.uid);
@@ -527,6 +530,7 @@ async function render() {
   const tk = ++renderTk, ruta = (location.hash.replace(/^#/, "") || "/"), [, a, b] = ruta.split("/"), n = +b;
   let html, bind = () => {}, crumb = "Inicio", guest = false;
   if (USER && INV) setInv(false);
+  if (ES_DOC && PERFIL?.virtual && !a) { location.hash = "#/docente"; return; }
   if (!USER && a === "invitado") { setInv(true); location.hash = "#/"; return; }
   if (!USER && (a === "acceso" || a === "registro")) setInv(false);
   syncSim();
@@ -535,14 +539,14 @@ async function render() {
   else if (necesitaVerificar()) { guest = true; html = vVerificar(); bind = bindVerificar; crumb = "Verificar correo"; }
   else if (USER && !PERFIL) { guest = true; html = vCompletar(); bind = bindCompletar; crumb = "Completar registro"; }
   else {
-    if (USER && (a === "acceso" || a === "registro")) { location.hash = "#/"; return; }
+    if (USER && (a === "acceso" || a === "registro")) { location.hash = ES_DOC ? "#/docente" : "#/"; return; }
     if (invitado && !RUTAS_INV.includes(a || "")) { html = vSoloRegistrados(); crumb = "Solo registrados"; }
     else switch (a) {
       case "modulo": html = vModulo(n); crumb = `Módulo ${n}`; bind = () => bindModulo(n); break;
       case "casos": location.hash = "#/modulo/" + N_CASOS; return;
       case "quiz": html = vQuiz(b); crumb = b === "final" ? "Evaluación final" : `Quiz ${b}`; bind = () => bindQuiz(b); break;
       case "final": html = vFinal(); crumb = "Evaluación final"; break;
-      case "notas": html = vNotas(); crumb = "Mi avance"; break;
+      case "notas": html = await vNotas(); crumb = "Mi avance"; break;
       case "recursos": html = vRecursos(); crumb = "Recursos"; bind = bindRecursos; break;
       case "simulador": html = await vSimulador(); crumb = "Simulador del RUE"; break;
       case "perfil": html = vPerfil(); crumb = "Mi perfil"; bind = bindPerfil; break;

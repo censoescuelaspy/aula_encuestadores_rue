@@ -28,9 +28,9 @@ Para una vista de un solo archivo del aula: `python tools/build_preview.py` (gen
 - Simulador: pantallas, preguntas, saltos y ejercicios en `simulador/sim_datos.js` (cada pregunta con `sup: true` es un supuesto). El motor está en `simulador/sim.js`.
 - Para ocultar las etiquetas «A confirmar» cuando el contenido esté validado: `"mostrar_pendientes": false` en `aula/config.json`.
 
-## Para pasar a producción
-1. Usar únicamente el proyecto dedicado del aula. Habilitar correo y contraseña, verificar el dominio de Pages y crear Firestore en la ubicación autorizada.
-2. Publicar únicamente `firebase/rue.rules` mediante firebase.json. No usar firestore.rules del curso anterior. Crear en consola un documento docentes/{correo} por supervisor autorizado. Activar la configuración web solo tras probar los permisos. No subir credenciales privadas.
+## Seguimiento en línea
+1. Proyecto dedicado: `cialpa-rue-aula-py`. El cliente incluye solo la configuración web pública de Firebase. El acceso a la consola no crea una cuenta del aula. Supervisión debe registrarse con el correo autorizado y verificarlo. Habilitar correo y contraseña, verificar el dominio de Pages y crear Firestore en la ubicación autorizada.
+2. Publicar únicamente `firebase/rue.rules` mediante firebase.json. No usar firestore.rules del curso anterior. Crear en consola un documento docentes/{correo} por supervisor autorizado. Activar la configuración web solo tras probar los permisos. No subir credenciales privadas. La vista previa es local y no sincroniza datos. No publicar los CSV.
 3. GitHub Pages ya publica `site/` con `.github/workflows/pages.yml` en cada push a `main`.
 
 ## Control de aprobación

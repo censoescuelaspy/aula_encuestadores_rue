@@ -3,13 +3,15 @@
   "programa": "Relevamiento de locales escolares · MEC Paraguay",
   "edicion": "Borrador 2026",
   "firebase": {
-    "apiKey": "",
-    "authDomain": "",
-    "projectId": "",
-    "appId": ""
+    "apiKey": "AIzaSyCqnm7j71keM6VjMVcYak3Xu7vrSsQ2NIg",
+    "authDomain": "cialpa-rue-aula-py.firebaseapp.com",
+    "projectId": "cialpa-rue-aula-py",
+    "appId": "1:644956366217:web:53674ec68a75450c06ad58"
   },
   "demo": {
-    "docentes": ["supervisor@demo.local"]
+    "docentes": [
+      "supervisor@demo.local"
+    ]
   },
   "contacto_supervisor": ""
 }
