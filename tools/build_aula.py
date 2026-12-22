@@ -47,5 +47,17 @@ h = (SIM / "index.html").read_text(encoding="utf-8")
 for n in ("sim.css", "sim_datos.js", "sim.js"):
     h = h.replace(f'"{n}"', f'"{n}?v={vs(n)}"')
 (SIM / "index.html").write_text(h, encoding="utf-8")
+PLANOS = SITE.parent / "planos"
+PLANOS.mkdir(exist_ok=True)
+for n in ("motor.mjs", "editor.css"):
+    shutil.copy(RAIZ / "planos" / n, PLANOS / n)
+vp = lambda n: hashlib.sha256((PLANOS / n).read_bytes()).hexdigest()[:12]
+editor = (RAIZ / "planos/editor.mjs").read_text(encoding="utf-8")
+editor = editor.replace('"./motor.mjs"', f'"./motor.mjs?v={vp("motor.mjs")}"')
+(PLANOS / "editor.mjs").write_text(editor, encoding="utf-8")
+pagina = (RAIZ / "planos/index.html").read_text(encoding="utf-8")
+for n in ("editor.css", "editor.mjs", "../simulador/sim_datos.js"):
+    pagina = pagina.replace(f'"{n}"', f'"{n}?v={vp(n)}"')
+(PLANOS / "index.html").write_text(pagina, encoding="utf-8")
 (SITE.parent / "index.html").write_text('<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0; url=aula/"><a href="aula/">Ir al aula</a>', encoding="utf-8")
 print("aula generada en", SITE)

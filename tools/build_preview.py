@@ -7,6 +7,7 @@ leer = lambda n: (A / n).read_text(encoding="utf-8")
 sin_export = lambda s: re.sub(r"^export\s+", "", s, flags=re.M)
 backend, fx = sin_export(leer("backend.js")), sin_export(leer("fx.js"))
 app = re.sub(r'^import .*?;\s*$', "", leer("aula.js"), flags=re.M)
+app = app.replace("../simulador/", "./simulador/").replace("../planos/", "./planos/")
 import base64
 import json
 curso = json.loads(leer("data.js")[len("window.CURSO="):-1])

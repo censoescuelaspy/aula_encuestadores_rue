@@ -18,7 +18,7 @@ const MOD = Object.fromEntries(MODULOS.map(m => [m.id, m]));
 const PLANTAS = ["Planta baja", "Piso 1", "Piso 2", "Piso 3"];
 const NOMBRE_DEF = { aula: "Aula", sanitario: "Sanitario", laboratorio: "Laboratorio", taller: "Taller", dependencia: "" };
 const leer = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
-const escribir = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
+const escribir = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { toast("No se pudo guardar el borrador en este dispositivo.","bad"); } };
 function toast(msg, tipo = "") { const t = $("#toast"); t.textContent = msg; t.className = "show " + tipo; clearTimeout(toast.t); toast.t = setTimeout(() => t.className = "", 3800); }
 
 /* ---------- ejercicio y estado ---------- */
@@ -26,11 +26,59 @@ const params = new URLSearchParams(location.search);
 const EJ_ID = params.get("ej") || "";
 const LIBRE = EJ_ID === "libre";
 const EJ = LIBRE ? { ...EJERCICIOS[0], id: "libre", titulo: "Modo libre", ficha: null, esperado: null } : EJERCICIOS.find(e => e.id === EJ_ID);
-const KST = KRES + ":estado:" + (EJ?.id || "x");
-const nuevoEstado = () => ({ logged: false, forms: {}, regs: Object.fromEntries(MODULOS.filter(m => m.ty === "rep").map(m => [m.id, []])), sec: 0 });
+const modo = LIBRE ? "libre" : ["guia","examen"].includes(params.get("modo")) ? params.get("modo") : "practica";
+const examen = modo==="examen";
+const KST = KRES + ":estado3:" + modo + ":" + (EJ?.id || "x");
+let activo = null, marca = performance.now();
+const nuevoEstado = () => ({ logged: false, ms:{}, vinculos:{}, forms: {}, regs: Object.fromEntries(MODULOS.filter(m => m.ty === "rep").map(m => [m.id, []])), sec: 0 });
 let ST = EJ ? Object.assign(nuevoEstado(), leer(KST, {})) : nuevoEstado();
-const UI = { abierto: false, mod: null, reg: null, errs: {}, alerta: {}, ayudas: leer("rue_sim_ayudas", true), ayAbierta: {} };
-const guardarEstado = () => { if (EJ) escribir(KST, ST); };
+const UI = { abierto: false, mod: null, reg: null, errs: {}, alerta: {}, ayudas: modo==="guia" || LIBRE, ayAbierta: {} };
+const guardarEstado = () => { medir(); if (EJ) escribir(KST, ST); };
+document.addEventListener("visibilitychange", guardarEstado);
+window.addEventListener("pagehide",guardarEstado);
+document.addEventListener("change", e=>{
+  if (e.target.dataset.adjunto) {
+    ST.vinculos[e.target.dataset.adjunto]=e.target.value;
+    guardarEstado();
+  }
+});
+function destinos() {
+  const lista = [{id:"revisar", nombre:"Pendiente de identificar"}];
+  for (const [tipo,regs] of Object.entries(ST.regs)) for (const r of regs) {
+    lista.push({id:r.uid,nombre:tituloReg(MOD[tipo],r)});
+  }
+  return lista;
+}
+function adjuntos() {
+  const bloque = EJ.esperado.bloque[0]._n;
+  const ambiente = EJ.id==="e4"?"Taller 1":EJ.id==="e2"?"Aula 2":"Aula 1";
+  const bp = EJ.id==="e2"?EJ.esperado.aula[1]._bp:bloque;
+  return [
+    {id:"F01", texto:`F01 · Foto rotulada ${ambiente}, ${bp}`, correcto:`${ambiente} - ${bp}`},
+    {id:"F02", texto:"F02 · Imagen sin ambiente identificable ni referencia de campo", correcto:"Pendiente de identificar"},
+    {id:"P01", texto:`P01 · Plano PDF/CAD de ${bloque}, código ${EJ.escuela.cod}`, correcto:bloque}
+  ];
+}
+function evidencias() {
+  const lista = destinos();
+  return `<h3>Vinculación de fotos y planos</h3>
+    <p>Ejercicio complementario basado en las observaciones del piloto. Elegí el destino de cada archivo simulado. No subas archivos reales. La selección se guarda al cambiarla.</p>
+    ${adjuntos().map(a=>`<p><label>${esc(a.texto)}<br><select class="in" data-adjunto="${a.id}"><option value="">Elegir destino…</option>
+      ${lista.map(x=>`<option value="${esc(x.id)}" ${ST.vinculos[a.id]===x.id?"selected":""}>${esc(x.nombre)}</option>`).join("")}
+      </select></label></p>`).join("")}`;
+}
+function medir() {
+  const ahora = performance.now();
+  if (activo && ST.logged && EJ && !LIBRE && !ST.finalizado) {
+    ST.ms[activo] = (ST.ms[activo] || 0) + ahora - marca;
+  }
+  marca = ahora;
+  activo = document.hidden || !ST.logged || ST.finalizado ? null : UI.mod || "navegacion";
+}
+function tiempos() {
+  const porModulo = Object.fromEntries(Object.entries(ST.ms).map(([k,v])=>[k,Math.round(v/1000)]));
+  return {tiempos:porModulo, segundos:Math.round(Object.values(ST.ms).reduce((a,b)=>a+b,0)/1000)};
+}
 const form = id => (ST.forms[id] ??= { saved: {}, draft: {}, guardado: false });
 const sucio = f => JSON.stringify(f.draft) !== JSON.stringify(f.saved);
 
@@ -38,7 +86,7 @@ const sucio = f => JSON.stringify(f.draft) !== JSON.stringify(f.saved);
 const visible = (q, v) => !q.show || q.show(v);
 const secVisible = (s, v) => (!s.show || s.show(v)) && s.qs.some(q => visible(q, v));
 const todas = m => m.secs.flatMap(s => s.qs.map(q => ({ ...q, _sec: s })));
-const numero = x => { if (x === "" || x === null || x === undefined) return NaN; return typeof x === "number" ? x : parseFloat(String(x).replace(",", ".")); };
+const numero = x => { if (x === "" || x === null || x === undefined) return NaN; return typeof x === "number" ? x : Number(String(x).trim().replace("−","-").replace(",", ".") || NaN); };
 function dms(dec, pos, neg) {
   if (!isFinite(dec)) return "";
   const a = Math.abs(dec), g = Math.floor(a), mf = (a - g) * 60, mi = Math.floor(mf), s = (mf - mi) * 60;
@@ -170,11 +218,11 @@ function vInicio() {
   $("#bFicha").hidden = $("#bFin").hidden = true; $("#prEj").textContent = "";
   return `<div class="inicio">
     <h1>Simulador de carga del RUE</h1>
-    <p class="lead">Practicá la carga del <b>Relevamiento de Infraestructura</b> en una copia de las pantallas del RUE, con escuelas ficticias. Cada ejercicio trae una <b>ficha de campo</b> con lo que «observaste» en la visita: cargala como lo harías en el sistema, guardá cada módulo y pedí la corrección. Se aprueba con ${UMBRAL} % o más.</p>
-    <div class="ejs">${EJERCICIOS.map(e => { const r = res[e.id];
+    <p class="lead">Practicá la carga del <b>Relevamiento de Infraestructura</b> en una copia de las pantallas del RUE, con escuelas ficticias. Cada ejercicio trae una <b>ficha de campo</b> con lo que «observaste» en la visita: cargala como lo harías en el sistema, guardá cada módulo y pedí la corrección. Solo el examen registra nota: mínimo ${UMBRAL} %, sin omisiones de registros, cambios sin guardar ni fallas críticas. Para acreditar, ingresá desde tu cuenta del aula y regresá al terminar.</p>
+    <div class="ejs">${EJERCICIOS.map(e => { const r = res[e.id]?.version===3 ? res[e.id] : null;
       return `<div class="ej"><span class="nv">${esc(e.nivel)}</span><h3>${esc(e.titulo)}</h3><div>${esc(e.resumen)}</div>
         <div class="res">${r ? `Mejor resultado: <b>${r.mejor} %</b> ${r.mejor >= UMBRAL ? "✅" : ""} · ${r.intentos} intento(s)` : "Sin intentos todavía"}</div>
-        <a class="go" href="?ej=${e.id}">Empezar</a></div>`; }).join("")}
+        <a class="go" href="?ej=${e.id}&modo=guia">Guía</a> <a class="go" href="?ej=${e.id}&modo=practica">Práctica</a> <a class="go" href="?ej=${e.id}&modo=examen">Examen</a></div>`; }).join("")}
       <div class="ej"><span class="nv">Sin corrección</span><h3>Modo libre</h3><div>Recorré todas las pantallas sin ficha ni nota, para conocer el sistema.</div><a class="go" href="?ej=libre">Abrir</a></div>
     </div>
     <h2 style="font-size:1.05rem">Cómo se usa</h2>
@@ -225,13 +273,14 @@ function vApp() {
   <div class="tabla-wrap"><table class="esc"><thead><tr>${th("Departamento")}${th("Distrito")}${th("Localidad/Barrio")}${th("Código<br>Establecimiento")}${th("Nombre Establecimiento")}${th("Dirección", false)}<th></th></tr></thead>
   <tbody><tr><td>${esc(e.dep)}</td><td>${esc(e.dist)}</td><td>${esc(e.loc)}</td><td class="cod">${esc(e.cod)}</td><td>${esc(e.nom)}</td><td>${esc(e.dir)}</td>
   <td style="white-space:nowrap"><button type="button" class="ico lista ${UI.abierto ? "" : "pulso"}" id="bLista" title="Fiscalizaciones" aria-label="Abrir fiscalizaciones">☰</button><button type="button" class="ico mas" title="Otra acción" data-icono>+</button><br><button type="button" class="ico img" title="Imágenes" data-icono>▣</button></td></tr></tbody></table></div>
-  <div class="marco">${UI.abierto ? `<section class="fisc"><h2>Fiscalizaciones</h2><div class="acc">${MODULOS.map(accHtml).join("")}</div></section>`
+  ${!LIBRE ? `<div class="banner-pr"><b>${examen?"Examen":"Entrenamiento sin nota"}</b> · ${examen?"Cada entrega cierra el intento. El tiempo cuenta con la pestaña visible.":"Podés corregir y volver a intentar."} Guardá cada sección y vinculá las evidencias. Son críticos los registros, la ubicación, las dimensiones, los datos eléctricos y los vínculos.${modo==="guia"?"<p>1. Abrí Fiscalizaciones y la ficha. 2. Guardá General, Servicios y Electricidad. 3. Creá cada bloque y luego sus ambientes. 4. Vinculá solo los archivos identificables. 5. Finalizá y compará.</p>":""}</div>`:""}
+  <div class="marco">${UI.abierto ? `<section class="fisc"><h2>Fiscalizaciones</h2><div class="acc">${MODULOS.map(accHtml).join("")}${LIBRE?"":accHtml({id:"evidencias",t:"Evidencias · práctica complementaria"})}</div></section>`
      : `<div class="fisc" style="padding:1.2rem"><span style="color:#555">Seleccione el establecimiento con el ícono de lista para ver sus fiscalizaciones.</span></div>`}</div>`;
 }
 function accHtml(m) {
   const ab = UI.mod === m.id, cnt = m.ty === "rep" ? ` (${ST.regs[m.id].length})` : "";
   let body = "";
-  if (ab) body = m.ty === "form" ? formBloque(m) : repBloque(m);
+  if (ab) body = m.id==="evidencias" ? evidencias() : m.ty === "form" ? formBloque(m) : repBloque(m);
   return `<button type="button" class="acc-h" aria-expanded="${ab}" data-mod="${m.id}">${esc(m.t)}${cnt}</button>${ab ? `<div class="acc-b" id="body_${m.id}">${body}</div>` : ""}`;
 }
 function alertaHtml(key) { const a = UI.alerta[key]; return a ? `<div class="alerta ${a.tipo === "ok" ? "ok" : ""}" role="${a.tipo === "ok" ? "status" : "alert"}">${esc(a.t)}</div>` : ""; }
@@ -269,7 +318,7 @@ function dialogo(titulo, cuerpo, botones, ancho = false) {
     <div class="dlg-b">${cuerpo}</div><div class="dlg-f">${botones}</div></div>`;
   md.hidden = false; md.querySelector("input,select,button:not([data-cerrar])")?.focus();
 }
-const cerrarDialogo = () => { $("#modal").hidden = true; $("#modal").innerHTML = ""; };
+const cerrarDialogo = () => { if (ST.finalizado) reiniciar(); $("#modal").hidden = true; $("#modal").innerHTML = ""; };
 function abrirAgregar(mid) {
   const m = MOD[mid], regs = ST.regs[mid];
   let cuerpo;
@@ -303,12 +352,14 @@ function abrirAgregar(mid) {
       if (!nom) return err("Indique el nombre.");
       Object.assign(r, { nombre: nom, bp: mid === "area" ? "" : $("#dBp").value });
     }
+    if (regs.some(x=>norm(x.nombre)===norm(r.nombre) && x.bp===r.bp)) return err("Ya existe ese nombre en la misma planta.");
     regs.push(r); UI.reg = `${mid}:${r.uid}`; guardarEstado(); cerrarDialogo(); pintar();
     toast(`Registro agregado: complete el formulario y toque «Guardar Datos».`);
   });
 }
 function abrirEliminar(key) {
   const [mid, uid] = key.split(":"), m = MOD[mid], r = ST.regs[mid].find(x => x.uid === uid);
+  if(mid==="bloque" && Object.values(ST.regs).some(rs=>rs.some(x=>x.bp===r.nombre))) return toast("Eliminá antes los ambientes asociados al bloque.","bad");
   dialogo(m.btnEliminar, `¿Seguro que desea eliminar <b>${esc(tituloReg(m, r))}</b>? Esta acción no se puede deshacer.`,
     `<button type="button" class="b gris" data-cerrar>Cancelar</button><button type="button" class="b r" id="dOk">Eliminar</button>`);
   $("#dOk").addEventListener("click", () => { ST.regs[mid] = ST.regs[mid].filter(x => x.uid !== uid); UI.reg = null; guardarEstado(); cerrarDialogo(); pintar(); toast("Registro eliminado."); });
@@ -328,55 +379,90 @@ function compararCampos(m, exp, got, donde, filas) {
   for (const [k, e] of Object.entries(exp)) {
     if (k.startsWith("_")) continue;
     const q = todas(m).find(x => x.id === k);
+    const critica = m.id==="electricidad" || /^(tab|w_|esp$|inst$|equip$|toma|ilum|cortes|vent_|aa$)/.test(k) || ["dim","coord","per","gal_d"].includes(k);
     if (q?.ty === "nums") {
-      q.f.forEach(([s, l]) => { if (e[s] === undefined) return; const g = (got[k] || {})[s]; filas.push({ donde, campo: `${q.n} - ${l}`, esp: e[s], got: g, ok: igual(e[s], g) }); });
+      q.f.forEach(([s, l]) => { if (e[s] === undefined) return; const g = (got[k] || {})[s]; filas.push({ critica, donde, campo: `${q.n} - ${l}`, esp: e[s], got: g, ok: igual(e[s], g) }); });
     } else if (q?.ty === "coord") {
-      [["lat", "Latitud"], ["lon", "Longitud"]].forEach(([s, l]) => { const g = (got[k] || {})[s]; filas.push({ donde, campo: `${q.n} - ${l}`, esp: e[s], got: g, ok: igual(e[s], g, .0002) }); });
-    } else filas.push({ donde, campo: etiqueta(m, k), esp: e, got: got[k], ok: igual(e, got[k]) });
+      [["lat", "Latitud"], ["lon", "Longitud"]].forEach(([s, l]) => { const g = (got[k] || {})[s]; filas.push({ critica, donde, campo: `${q.n} - ${l}`, esp: e[s], got: g, ok: igual(e[s], g, .0002) }); });
+    } else filas.push({ critica, donde, campo: etiqueta(m, k), esp: e, got: got[k], ok: igual(e, got[k]) });
   }
 }
 function corregir() {
-  const E = EJ.esperado, filas = [], avisos = [], porMod = {};
+  const filas = [], avisos = [], porMod = {}, errores = {};
+  function resumen(id, nombre, desde) {
+    const fs = filas.slice(desde), mal = fs.filter(f=>!f.ok).length;
+    errores[id] = mal;
+    if (fs.length) porMod[nombre] = [fs.length-mal, fs.length];
+  }
+  function revisar(m, e, r, donde) {
+    if (!r?.guardado || sucio(r)) avisos.push(`${donde}: ${r?.guardado?"cambios sin guardar":"falta guardar"}.`);
+    const desde = filas.length;
+    compararCampos(m, e, r?.guardado ? r.saved : {}, donde, filas);
+    const criticos = filas.slice(desde).filter(f=>!f.ok && f.critica);
+    if (criticos.length) avisos.push(`${donde}: revisar ${criticos.map(f=>f.campo).join(", ")}.`);
+  }
   for (const m of MODULOS) {
-    const exp = E[m.id]; if (exp === undefined) continue;
-    const ini = filas.length;
-    if (m.ty === "form") {
-      const f = form(m.id);
-      if (!f.guardado) avisos.push(`«${m.t}» nunca se guardó: el sistema no tiene esos datos.`);
-      else if (sucio(f)) avisos.push(`«${m.t}» tiene cambios sin guardar: no se tuvieron en cuenta.`);
-      compararCampos(m, exp, f.saved, m.t, filas);
-    } else {
+    const exp = EJ.esperado[m.id], ini = filas.length;
+    if (m.ty === "form") revisar(m,exp,form(m.id),m.t);
+    else {
       const regs = ST.regs[m.id];
-      if (regs.length !== exp.length) filas.push({ donde: m.t, campo: "Cantidad de registros", esp: exp.length, got: regs.length, ok: false });
-      exp.forEach((e, i) => {
-        const r = regs[i]; if (!r) return;
-        const donde = `${m.t} · ${tituloReg(m, r)}`;
-        if (!r.guardado) avisos.push(`${donde}: nunca se guardó.`); else if (sucio(r)) avisos.push(`${donde}: tiene cambios sin guardar.`);
-        if (e._n) filas.push({ donde, campo: m.id === "bloque" ? "Bloque-Planta" : "Nombre", esp: e._n, got: r.nombre, ok: norm(e._n) === norm(r.nombre) });
-        if (e._bp) filas.push({ donde, campo: "Bloque-Planta", esp: e._bp, got: r.bp, ok: e._bp === r.bp });
-        compararCampos(m, e, r.saved, donde, filas);
+      if (regs.length !== exp.length) {
+        avisos.push(`${m.t}: se requieren ${exp.length} registros y hay ${regs.length}.`);
+        filas.push({ donde:m.t, campo:"Cantidad de registros", esp:exp.length, got:regs.length, ok:false });
+      }
+      const libres = [...regs];
+      exp.forEach((e,i)=>{
+        const nombre = e._n || `${NOMBRE_DEF[m.id]} ${i+1}`;
+        const donde = `${m.t} · ${nombre}${e._bp?" / "+e._bp:""}`;
+        const pos = libres.findIndex(r=>norm(r.nombre)===norm(nombre) && (!e._bp || r.bp===e._bp));
+        const r = pos<0 ? null : libres.splice(pos,1)[0];
+        filas.push({donde, campo:"Identificación", esp:nombre, got:r?.nombre, ok:!!r});
+        if (!r) avisos.push(`${donde}: falta el registro o no corresponde a esa planta.`);
+        revisar(m,e,r,donde);
       });
     }
-    const fs = filas.slice(ini); if (fs.length) porMod[m.t] = [fs.filter(f => f.ok).length, fs.length];
+    resumen(m.id,m.t,ini);
   }
-  const ok = filas.filter(f => f.ok).length, pct = filas.length ? Math.round(ok * 100 / filas.length) : 0;
-  return { filas, avisos, porMod, pct };
+  const inicio = filas.length;
+  for (const a of adjuntos()) {
+    const got = ST.vinculos[a.id];
+    const destino = destinos().find(x=>x.id===got);
+    const ok = norm(destino?.nombre)===norm(a.correcto) && (a.id!=="F01" || ST.regs[EJ.id==="e4"?"taller":"aula"].some(r=>r.uid===got));
+    filas.push({donde:"Evidencias",campo:a.texto,esp:a.correcto,got:destino?.nombre,ok});
+    if (!ok) avisos.push(`${a.id}: revisar vínculo de evidencia.`);
+  }
+  resumen("evidencias","Evidencias",inicio);
+  const ok = filas.filter(f=>f.ok).length;
+  const bruto = Math.floor(100*ok/filas.length);
+  const pct = avisos.length ? Math.min(UMBRAL-1,bruto) : bruto;
+  return {filas, avisos, porMod, errores, pct, bruto};
 }
 function finalizar() {
   if (LIBRE) { toast("El modo libre no tiene corrección. Elegí un ejercicio para practicar con nota."); return; }
   if (cuenta !== "invitado" && cuenta !== sessionStorage.getItem("rue_sim_actual")) {
     return toast("Cambió la sesión. Volvé al aula e ingresá otra vez.");
   }
-  const R = corregir(), res = leer(KRES, {}), prev = res[EJ.id] || { mejor: 0, intentos: 0 };
-  res[EJ.id] = { mejor: Math.max(prev.mejor, R.pct), ultimo: R.pct, intentos: prev.intentos + 1, fecha: new Date().toISOString() };
-  try { localStorage.setItem(KRES, JSON.stringify(res)); }
-  catch { return toast("No se guardó el intento. Revisá el almacenamiento y reintentá."); }
+  if (ST.finalizado) return;
+  medir();
+  const R = corregir(), res = leer(KRES, {}), previo = res[EJ.id];
+  const prev = previo?.version===3 ? previo : {mejor:0,intentos:0,historico:previo ?? null};
+  const duracion = tiempos();
+  if (examen) {
+    const fecha = new Date().toISOString();
+    res[EJ.id] = {version:3, primerAprobado:prev.primerAprobado || (R.pct>=UMBRAL ? fecha : null), historico:prev.historico ?? null, mejor:Math.max(prev.mejor,R.pct), ultimo:R.pct,
+      intentos:prev.intentos+1, fecha, ...duracion, errores:R.errores};
+    try { localStorage.setItem(KRES, JSON.stringify(res)); }
+    catch { return toast("No se guardó el intento. Revisá el almacenamiento y reintentá."); }
+    ST.finalizado = true;
+    guardarEstado();
+  }
   const malas = R.filas.filter(f => !f.ok), aprobado = R.pct >= UMBRAL;
   dialogo("Resultado del ejercicio", `
-    <p>${cuenta === "invitado" ? "Práctica sin cuenta. Iniciá el ejercicio desde el aula para registrar tu nota." : "Volvé al aula para incorporar esta nota a tu avance."}</p>
+    <p>${!examen ? "Entrenamiento sin nota." : cuenta === "invitado" ? "Práctica sin cuenta. Iniciá el ejercicio desde el aula para registrar tu nota." : "Volvé al aula para incorporar esta nota a tu avance."}</p>
     <div class="res-score ${aprobado ? "ok" : "mal"}">${R.pct} %</div>
-    <div>${aprobado ? "✅ ¡Aprobado! Cargaste el relevamiento correctamente." : `Todavía no alcanza el ${UMBRAL} %. Revisá los errores, corregí y volvé a finalizar.`}
-      Mejor resultado: <b>${res[EJ.id].mejor} %</b> · intento ${res[EJ.id].intentos}.</div>
+    <div>${aprobado ? "Objetivo alcanzado." : `Todavía no alcanza el ${UMBRAL} %. Revisá los errores, corregí y volvé a finalizar.`}
+      ${examen?`Mejor examen: <b>${res[EJ.id].mejor} %</b> · intento ${res[EJ.id].intentos}.`:""}
+      Tiempo visible: ${duracion.segundos} s. ${R.avisos.length?`Aciertos: ${R.bruto} %. Hay bloqueos: nota máxima 79 %.`:""}</div>
     <div class="mods-res">${Object.entries(R.porMod).map(([k, [a, b]]) => `<span>${esc(k)}: ${a}/${b}</span>`).join("")}</div>
     ${R.avisos.length ? `<div class="alerta">${R.avisos.map(esc).join("<br>")}</div>` : ""}
     ${malas.length ? `<h3 style="font-size:14px;margin:.8rem 0 .2rem">Para corregir (${malas.length})</h3>
@@ -384,7 +470,7 @@ function finalizar() {
       ${malas.map(f => `<tr class="mal"><td>${esc(f.donde)}</td><td>${esc(f.campo)}</td><td>${esc(mostrar(f.esp))}</td><td>${esc(mostrar(f.got))}</td></tr>`).join("")}</tbody></table>` : ""}
     <details style="margin-top:.6rem"><summary>Ver todo lo corregido (${R.filas.length})</summary><table class="det"><tbody>
       ${R.filas.map(f => `<tr class="${f.ok ? "ok" : "mal"}"><td>${esc(f.donde)}</td><td>${esc(f.campo)}</td><td>${esc(mostrar(f.got))}</td></tr>`).join("")}</tbody></table></details>`,
-    `<a class="b gris" style="text-decoration:none;text-align:center" href="../aula/#/simulador">Volver al aula</a><button type="button" class="b g" data-cerrar>Seguir corrigiendo</button>`, true);
+    `<a class="b gris" href="../planos/?ej=${EJ.id}&amp;modo=${modo}">Abrir plano</a><a class="b gris" style="text-decoration:none;text-align:center" href="../aula/#/simulador">Volver al aula</a><button type="button" class="b g" data-cerrar>${examen?"Nuevo intento en blanco":"Seguir corrigiendo"}</button>`, true);
 }
 
 /* ---------- ficha y opciones ---------- */
@@ -396,6 +482,13 @@ function pintarFicha() {
     ${EJ.ficha.map(([t, items]) => `<h3>${esc(t)}</h3><ul>${items.map(i => `<li>${esc(i)}</li>`).join("")}</ul>`).join("")}`;
   $("#fCerrar").addEventListener("click", () => { $("#ficha").hidden = true; });
 }
+function reiniciar() {
+  activo = null;
+  ST = nuevoEstado(); ST.logged = true;
+  if (EJ.escuela.gps) form("general").draft.coord = {lat:String(EJ.escuela.gps[0]),lon:String(EJ.escuela.gps[1])};
+  Object.assign(UI,{abierto:false,mod:null,reg:null,errs:{},alerta:{}});
+  guardarEstado(); pintar();
+}
 function menuOpciones() {
   dialogo("Opciones del simulador", `
     <p><b>${esc(EJ ? EJ.titulo : "Simulador")}</b></p>
@@ -404,17 +497,20 @@ function menuOpciones() {
       <li><b>Cerrar sesión</b> vuelve a la pantalla de acceso del RUE.</li></ul>
     <div class="notas" style="font-size:12px"><b>Supuestos (a validar con el RUE real)</b><ul>${SUPUESTOS.map(s => `<li>${esc(s)}</li>`).join("")}</ul></div>`,
     `<a class="b gris" style="text-decoration:none;text-align:center" href="./">Elegir otro ejercicio</a>${EJ ? `<button type="button" class="b o" id="oSalir">Cerrar sesión</button><button type="button" class="b r" id="oReset">Reiniciar</button>` : ""}`, true);
-  $("#oReset")?.addEventListener("click", () => { ST = nuevoEstado(); ST.logged = true; Object.assign(UI, { abierto: false, mod: null, reg: null, errs: {}, alerta: {} }); guardarEstado(); cerrarDialogo(); pintar(); toast("Ejercicio reiniciado."); });
+  $("#oReset")?.addEventListener("click", () => { reiniciar(); cerrarDialogo(); toast("Ejercicio reiniciado."); });
   $("#oSalir")?.addEventListener("click", () => { ST.logged = false; UI.abierto = false; guardarEstado(); cerrarDialogo(); pintar(); });
 }
 
 /* ---------- ciclo de pintado y eventos ---------- */
 function pintar() {
+  medir();
+  $("#bAyuda").hidden = examen;
+  $("#bFin").title = examen ? "Entregar y cerrar intento" : "Ver corrección de práctica";
   const y0 = window.scrollY;
   document.body.classList.toggle("sin-ayuda", !UI.ayudas);
   $("#bAyuda").setAttribute("aria-pressed", String(UI.ayudas));
   if (!EJ) { $("#root").innerHTML = vInicio(); return; }
-  $("#prEj").textContent = `${EJ.nivel ? EJ.nivel + " · " : ""}${EJ.titulo}`;
+  $("#prEj").textContent = `${modo.toUpperCase()} · ${EJ.titulo}`;
   $("#bFicha").hidden = !EJ.ficha; $("#bFin").hidden = LIBRE || !ST.logged;
   if (!ST.logged) { $("#root").innerHTML = vLogin(); bindLogin(); return; }
   $("#root").innerHTML = vApp();
@@ -432,7 +528,7 @@ function bindLogin() {
     if ($("#lCap").value !== CAP) { nuevoCaptcha(); $("#lCap").value = ""; return err("El texto no coincide con la imagen (distingue mayúsculas y minúsculas). Se generó un código nuevo."); }
     if (doc !== DOC || pass !== PASS) { nuevoCaptcha(); $("#lCap").value = ""; return err(`Usuario o contraseña incorrectos. En el simulador use el documento ${DOC} y la contraseña ${PASS}.`); }
     ST.logged = true; guardarEstado(); pintar(); toast("Bienvenido/a. Toque el ícono de lista de la escuela para abrir las fiscalizaciones.");
-    if (EJ.ficha && innerWidth > 1100) { pintarFicha(); $("#ficha").hidden = false; }
+    if (modo==="guia" && EJ.ficha && innerWidth > 1100) { pintarFicha(); $("#ficha").hidden = false; }
   });
 }
 function objDe(key) { const [mid, uid] = key.split(":"); return uid ? ST.regs[mid].find(r => r.uid === uid) : form(mid); }
@@ -464,7 +560,7 @@ document.addEventListener("click", e => {
   if (t.matches("[data-inactivo]")) { e.preventDefault(); toast("Esta opción no está disponible en el simulador."); return; }
   if (t.matches("[data-icono]")) { toast("En el simulador se usa solo el ícono negro de lista (Fiscalizaciones)."); return; }
   if (t.id === "bLista") { UI.abierto = true; pintar(); $(".fisc")?.scrollIntoView({ behavior: "smooth" }); return; }
-  if (t.dataset.mod) { UI.mod = UI.mod === t.dataset.mod ? null : t.dataset.mod; UI.reg = null; pintar(); return; }
+  if (t.dataset.mod) { UI.mod = UI.mod === t.dataset.mod ? null : t.dataset.mod; UI.reg = null; guardarEstado(); pintar(); return; }
   if (t.dataset.reg) { UI.reg = UI.reg === t.dataset.reg ? null : t.dataset.reg; pintar(); return; }
   if (t.dataset.guardar) { guardar(t.dataset.guardar); return; }
   if (t.dataset.editar) { const r = objDe(t.dataset.editar); r.bloqueado = false; delete UI.alerta[t.dataset.editar]; guardarEstado(); pintar(); return; }
@@ -476,13 +572,19 @@ $("#modal").addEventListener("click", e => { if (e.target.id === "modal") cerrar
 document.addEventListener("keydown", e => { if (e.key === "Escape") { if (!$("#modal").hidden) cerrarDialogo(); else $("#ficha").hidden = true; } });
 $("#bAyuda").addEventListener("click", () => { UI.ayudas = !UI.ayudas; escribir("rue_sim_ayudas", UI.ayudas); pintar(); });
 $("#bFicha").addEventListener("click", () => { const f = $("#ficha"); if (f.hidden) pintarFicha(); f.hidden = !f.hidden; });
-$("#bFin").addEventListener("click", finalizar);
+$("#bFin").addEventListener("click", () => {
+  if (!examen) return finalizar();
+  dialogo("Entregar examen", "Se cerrará este intento y se corregirán solo los datos guardados. Para repetir empezarás en blanco.",
+    '<button class="b gris" data-cerrar>Seguir cargando</button><button class="b g" id="entregar">Entregar examen</button>');
+  $("#entregar").addEventListener("click", finalizar);
+});
 $("#bMenu").addEventListener("click", menuOpciones);
 
 document.addEventListener("click", e => {
-  if (e.target.closest('a[href^="?ej="], a[href="./"]') && cuenta === sessionStorage.getItem("rue_sim_actual"))
+  if (e.target.closest('a[href^="?ej="], a[href="./"], a[href^="../planos/"]') && cuenta === sessionStorage.getItem("rue_sim_actual"))
     sessionStorage.setItem("rue_sim_enlace", cuenta);
 });
+if (ST.finalizado) ST = nuevoEstado();
 if (EJ_ID && !EJ) { location.replace("./"); return; }
 /* Precarga del GPS cuando el ejercicio lo indica (el sistema trae las coordenadas). */
 if (EJ?.escuela.gps && !form("general").draft.coord) form("general").draft.coord = { lat: String(EJ.escuela.gps[0]), lon: String(EJ.escuela.gps[1]) };

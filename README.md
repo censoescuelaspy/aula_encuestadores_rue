@@ -14,7 +14,7 @@ Es un duplicado adaptado del aula del curso de Visualización de Datos (FACET-UN
   1 Bienvenida y herramientas · 2–5 Magicplan · 6–9 Cuestionario RUE (acceso y General; servicios y electricidad; bloques, recreación y aulas; dependencias, sanitarios y cierre) · 10 App web CIALPA · 11 Calidad del dato, cinco situaciones del piloto, casos de campo y simulacro.
 - **11 quizzes** (63 preguntas) y **6 casos de campo** con planos (14 preguntas). Se aprueba con 80 %, reintentos ilimitados.
 - **Evaluación final** de 20 preguntas sorteadas del banco y **constancia** imprimible.
-- **Simulador del RUE** (`simulador/`): acceso con CAPTCHA, tabla del establecimiento, «Fiscalizaciones» con los 10 módulos en acordeón, registros repetibles (Agregar Bloque-Planta, Área de Recreación, Aula, Dependencia, Laboratorio, Taller, Sanitario), saltos según las respuestas, campos obligatorios, «Guardar Datos», «Editar» y «Eliminar». Tres ejercicios con ficha de campo y corrección automática, más un modo libre. Los ejercicios aprobados se marcan solos en el módulo 11.
+- **Simulador del RUE** (`simulador/`): acceso con CAPTCHA, tabla del establecimiento, «Fiscalizaciones» con los 10 módulos en acordeón, registros repetibles (Agregar Bloque-Planta, Área de Recreación, Aula, Dependencia, Laboratorio, Taller, Sanitario), saltos según las respuestas, campos obligatorios, «Guardar Datos», «Editar» y «Eliminar». Cuatro ejercicios con ficha de campo y corrección automática, más un modo libre. Los ejercicios aprobados se marcan solos en el módulo 11.
 - **Panel de supervisión**: avance por encuestador, resultados por módulo, preguntas con más errores y CSV.
 - **Recursos**: lista de verificación de campo imprimible y glosario.
 - **Modo demo** (sin Firebase): todo queda en el navegador. Para entrar como supervisor, creá una cuenta con `supervisor@demo.local`.
@@ -34,7 +34,7 @@ Para una vista de un solo archivo del aula: `python tools/build_preview.py` (gen
 3. GitHub Pages ya publica `site/` con `.github/workflows/pages.yml` en cada push a `main`.
 
 ## Control de aprobación
-Ejecutar `node tests/avance.mjs` después del build. Se exigen 11 lecciones, 11 quizzes, seis casos, tres ejercicios del simulador iniciados desde la cuenta, declaración de entrega del simulacro y examen final. Mínimo 80 % en cada prueba. Volver al aula después del simulador para sincronizar. Las marcas antiguas sin nota no cuentan. Las demás prácticas son de apoyo.
+Ejecutar `node tests/avance.mjs` después del build. Se exigen 11 lecciones, 11 quizzes, seis casos, cuatro exámenes del simulador iniciados desde la cuenta, declaración de entrega del simulacro y examen final. Mínimo 80 % en cada prueba. Volver al aula después del simulador para sincronizar. Las marcas antiguas sin nota no cuentan. Las demás prácticas son de apoyo.
 
 Los resultados se calculan en el navegador. La supervisión debe contrastar las evidencias antes de validar o revocar la aprobación virtual. El CSV completo distingue ambos estados. El panel territorial agrupa por destino declarado, no certifica equipos habilitados. No usar datos personales en demo ni publicar exportaciones.
 
@@ -45,6 +45,15 @@ Los resultados se calculan en el navegador. La supervisión debe contrastar las 
 4. El manual es «de uso interno»: confirmar que se pueden publicar sus capturas en un repositorio público.
 5. Índice Magicplan en CIALPA, convenciones de nombres de proyectos y protocolo de fotos.
 
+### Simulador RUE v3
+
+Guía y práctica tienen borradores separados y no acreditan. Examen: 80 % por ficha, con nota máxima de 79 si hay registros faltantes, sobrantes o mal identificados, cambios sin guardar, errores críticos o vínculos incorrectos. Los intentos previos son históricos. Los tiempos son segundos con la pestaña visible desde el ingreso simulado (incluyen pausas, no son tiempos de producción). El último intento y la mejor nota se sincronizan al volver al aula. El puntaje local es formativo, no una certificación oficial. Evidencias usa referencias ficticias, no archivos del MEC. Ejecutar `node --test tests/*.mjs` tras generar el sitio.
+
 ### Control de calidad (#/calidad)
 
 Dos rutas independientes (Supervisión y Gabinete), con casos anonimizados y simulaciones identificadas. Meta didáctica: ≥80 % sin errores críticos. El último resultado de participantes matriculados se guarda en progreso.quiz.qc_supervision o qc_gabinete y se muestra en Mi avance, panel y CSV. No altera permisos ni certificación. Invitados y docentes sin matrícula practican sin guardar. La práctica escrita es de autocorrección. Pruebas: `node --test tests/*.mjs`.
+
+### Taller de planos (#/planos)
+
+Simulador didáctico independiente, no una integración con la cuenta de magicplan. Los cuatro ejercicios comparten la ficha del RUE. Se dibujan rectángulos orientados al norte por puntero o con medidas y coordenadas locales. Los ambientes no pueden solaparse ni salir del bloque; los patios se presentan en vista exterior independiente. Las aberturas y los vínculos de fotos son consignas ficticias. Se puede imprimir o exportar a PDF desde el navegador.
+Solo el examen registra resultados. Para el cruce, cargá primero la misma escuela en el mismo modo del simulador RUE y en el mismo navegador. El contraste es informativo, no altera la nota. Los planos y las fichas quedan en ese navegador; solo el resumen de exámenes pasa al aula al volver. La pista de planos se informa aparte de la constancia general.

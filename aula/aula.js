@@ -15,7 +15,7 @@ const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? "").replace(/[&<>"']/g, m => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
 const empty = () => ({ done: {}, quiz: {}, leccion: {}, sim: {} });
 let S = empty(), USER = null, PERFIL = null, ES_DOC = false, ocupado = false, B;
-const KINV = "rue_invitado", RUTAS_INV = ["", "modulo", "recursos", "casos", "simulador", "calidad"];
+const KINV = "rue_invitado", RUTAS_INV = ["", "modulo", "recursos", "casos", "simulador", "planos", "calidad"];
 let INV = false; try { INV = sessionStorage.getItem(KINV) === "1"; } catch {}
 const setInv = v => { INV = !!v; try { v ? sessionStorage.setItem(KINV, "1") : sessionStorage.removeItem(KINV); } catch {} };
 let tmr;
@@ -49,14 +49,46 @@ const control = seguimiento(D);
 const requisitos = (st = S) => control.requisitos(st);
 const certificado = (st = S) => control.pendientes(st).length === 0;
 const pendientes = st => control.pendientes(st).join("; ");
-const simResumen = st => control.ids.map(id => id.toUpperCase() + ": " + (st.sim?.[id] ? st.sim[id].mejor + "%" : "sin intento")).join(" · ");
+const simModulos = {general:"General", servicios:"Servicios", electricidad:"Electricidad", bloque:"Bloques y plantas", area:"Recreación", aula:"Aula", dependencia:"Dependencias", laboratorio:"Laboratorio", taller:"Taller", sanitario:"Sanitarios", evidencias:"Evidencias", navegacion:"Navegación"};
+const simResumen = st => control.ids.map(id => id.toUpperCase() + ": " + simNota(st.sim[id])).join(" · ");
+function simNota(r) {
+  if (control.vigente(r)) return `Mejor examen: ${r.mejor}% · ${r.intentos} intento(s)`;
+  return r ? "Histórico sin acreditación" : "Sin examen";
+}
+function simEnlaces(id, url = SIM_URL) {
+  return `<div class="row" style="margin-top:.5rem">${Object.entries({guia:"Con guía",practica:"Práctica",examen:"Examen"}).map(([modo,label]) =>
+    `<a class="btn sm ${modo==="examen"?"":"sec"}" href="${url}?ej=${esc(id)}&amp;modo=${modo}">${label}</a>`).join("")}</div>`;
+}
+function simDetalle(st) {
+  const resumen = esc(simResumen(st));
+  const filas = control.ids.map(id => {
+    const r = st.sim[id];
+    if (!control.vigente(r)) return "";
+    const datos = Object.entries(simModulos).map(([k,t]) => `<tr><td>${t}</td><td>${esc(r.tiempos?.[k] ?? "–")}</td><td>${esc(r.errores?.[k] ?? "–")}</td></tr>`).join("");
+    return `<p><b>${id.toUpperCase()}</b> · Último examen: ${r.ultimo}% · ${esc(r.segundos ?? "–")} s</p>
+      <table><thead><tr><th>Módulo</th><th>Segundos</th><th>Errores</th></tr></thead><tbody>${datos}</tbody></table>`;
+  }).join("");
+  return filas ? `<details><summary>${resumen} · Ver último intento por módulo</summary>${filas}</details>` : resumen;
+}
+function simCSV(st) {
+  return Object.fromEntries(control.ids.flatMap(id => {
+    const r = st.sim[id], x = control.vigente(r) ? r : null;
+    return Object.entries({
+      mejor:x?.mejor, intentos:x?.intentos, fecha:x?.fecha, ultimo:x?.ultimo,
+      segundos:x?.segundos, historico_no_acredita:x ? x.historico?.mejor : r?.mejor,
+      ...Object.fromEntries(Object.keys(simModulos).flatMap(k => [
+        [k+"_segundos",x?.tiempos?.[k]], [k+"_errores",x?.errores?.[k]]
+      ]))
+    }).map(([key,v]) => [id+"_"+key,v]);
+  }));
+}
 function descargar(nombre, texto, mime = "text/csv") {
   const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([texto], { type: mime + ";charset=utf-8" })); a.download = nombre;
   document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
 }
 
 /* ---------- simulador del RUE (página aparte, resultados en este navegador) ---------- */
-const SIM_URL = "../simulador/";
+const SIM_URL = "../simulador/", PLANOS_URL = "../planos/";
 const simRes = () => S.sim;
 function syncSim() {
   const cuenta = USER?.emailVerified && PERFIL && !PERFIL.virtual ? B.modo + ":" + USER.uid : "invitado";
@@ -71,26 +103,68 @@ function syncSim() {
   } catch { aviso("No se pudo sincronizar el simulador en este navegador.", "bad"); }
 }
 document.addEventListener("click", ev => {
-  if (!ev.target.closest('a[href^="../simulador/"]')) return;
+  if (!ev.target.closest('a[href^="../simulador/"], a[href^="../planos/"]')) return;
   if (tmr) flush();
   sessionStorage.setItem("rue_sim_enlace", sessionStorage.getItem("rue_sim_actual") || "invitado");
 });
 addEventListener("pageshow", ev => { if (ev.persisted) location.reload(); });
 function cargarSimDatos() {
   if (window.RUE_SIM) return Promise.resolve(window.RUE_SIM);
-  return new Promise(ok => { const sc = document.createElement("script"); sc.src = SIM_URL + "sim_datos.js"; sc.onload = () => ok(window.RUE_SIM || null); sc.onerror = () => ok(null); document.head.appendChild(sc); });
+  return new Promise(ok => { const sc = document.createElement("script"); sc.src = SIM_URL + "sim_datos.js?v=3"; sc.onload = () => ok(window.RUE_SIM || null); sc.onerror = () => ok(null); document.head.appendChild(sc); });
 }
+function resumenPlanos(st) {
+  const n = control.planosAprobados(st);
+  return `${n}/${control.planos.length} exámenes de planos aprobados`;
+}
+
+function detallePlanos(st) {
+  return `<details><summary>${resumenPlanos(st)}</summary>${control.planos.map(id=>{
+    const r = st.sim[id];
+    return `<p><b>${id.slice(6).toUpperCase()}</b> · ${esc(simNota(r))}${control.vigente(r) ?
+      `<br>Último: ${r.ultimo}% · ${esc(r.segundos ?? "–")} s · Fallos: ${esc(r.fallos ?? "–")} · Cruce RUE: ${esc(r.cruce ?? "Sin ficha")}` : ""}</p>`;
+  }).join("")}</details>`;
+}
+
+function csvPlanos(st) {
+  const datos = {planos_aprobados:control.planosAprobados(st)};
+  for (const id of control.planos) {
+    const r = st.sim[id];
+    for (const campo of ["mejor","ultimo","intentos","fecha","segundos","fallos","cruce"]) {
+      datos[id+"_"+campo] = control.vigente(r) ? r[campo] : "";
+    }
+  }
+  return datos;
+}
+
+async function vPlanos() {
+  const SIM = await cargarSimDatos();
+  const tarjetas = SIM ? SIM.EJERCICIOS.map(e=>{
+    const id = "plano_"+e.id;
+    return `<section class="card"><span class="tag">${esc(e.id.toUpperCase())} · ${esc(e.nivel)}</span>
+      <h3>${esc(e.titulo)}</h3><p>${esc(e.resumen)}</p>
+      <p>Plano: ${esc(simNota(S.sim[id]))} ${control.simOk(S,id)?"✅":""}</p>
+      ${simEnlaces(e.id, PLANOS_URL)}
+      <p class="muted">RUE: ${esc(simNota(S.sim[e.id]))}</p><a href="${SIM_URL}?ej=${esc(e.id)}&amp;modo=examen">Abrir examen RUE de esta escuela</a></section>`;
+  }).join("") : `<p>No se pudieron cargar las escuelas. Revisá tu conexión y recargá la página.</p>`;
+  return `<h1>Simulador de planos · Magicplan</h1>
+    <p class="sub">Dibujá la escuela, ubicá los ambientes y vinculá las fotos. Esta práctica del aula no sustituye la aplicación Magicplan ni envía datos al MEC.</p>
+    <div class="card note"><b>${resumenPlanos(S)}</b><p>Empezá con guía y practicá sin nota. Cada examen requiere ${UMBRAL} % y ningún error crítico. Se evalúa por separado y no cambia la constancia general.</p>
+    ${!USER || PERFIL?.virtual ? `<b>Sin matrícula activa en esta vista:</b> la práctica no acredita avance. ${!USER ? '<a href="#/acceso">Ingresar</a>' : ''}` :
+    `Volvé al aula al terminar para registrar tu nota. ${B.modo==="demo"?"En demostración se guarda solo en este navegador.":"Esperá a que se sincronice antes de cambiar de dispositivo."}`}</div>
+    <p>Para comparar con el <a href="#/simulador">simulador RUE</a>, guardá la ficha del examen de la misma escuela en este navegador. El cruce es informativo y no condiciona tu nota.</p>
+    <div class="grid">${tarjetas}</div>`;
+}
+
 async function vSimulador() {
   const SIM = await cargarSimDatos(), r = simRes();
   const tarjetas = SIM ? SIM.EJERCICIOS.map(e => { const x = r[e.id];
     return `<div class="card"><span class="tag">${esc(e.nivel)}</span><h3 style="margin:.4rem 0 .2rem">${esc(e.titulo)}</h3><p class="muted" style="margin:0 0 .5rem">${esc(e.resumen)}</p>
-      <div class="muted">${x ? `Mejor resultado: <b>${x.mejor} %</b> ${x.mejor >= UMBRAL ? "✅" : ""} · ${x.intentos} intento(s)` : "Sin intentos"}</div>
-      <a class="btn sm" style="margin-top:.6rem" href="${SIM_URL}?ej=${esc(e.id)}">Abrir ejercicio</a></div>`; }).join("")
+      <div class="muted">${esc(simNota(x))} ${control.simOk(S,e.id) ? "✅" : ""}</div>${simEnlaces(e.id)}</div>`; }).join("")
     : `<div class="card">No se pudo cargar la lista de ejercicios. <a href="${SIM_URL}">Abrí el simulador</a>.</div>`;
-  return `<h1>🖥️ Simulador del RUE</h1>
+  return `<h1>🖥️ Simulador del RUE</h1><p><a href="#/planos">Dibujar estas escuelas en el simulador de planos</a></p>
   <p class="sub">Una copia de práctica de las pantallas del RUE para ensayar la carga del Relevamiento de Infraestructura antes de salir a campo.</p>
-  <div class="card note"><b>Cómo funciona.</b> Cada ejercicio trae una <b>ficha de campo</b> de una escuela ficticia. Ingresás con el usuario de práctica, cargás los datos como en el sistema real, guardás cada módulo y pedís la corrección. Con ${UMBRAL} % o más el ejercicio queda aprobado y se marca solo en el módulo ${N_CASOS}.
-  <div class="muted" style="margin-top:.4rem">${!USER ? "Práctica sin cuenta: no acredita avance." : "Volvé al aula después de cada ejercicio para registrar la nota. " + (B.modo === "demo" ? "Solo en este navegador, no hay seguimiento remoto." : "Esperá a sincronizar antes de cambiar de dispositivo.")}</div></div>
+  <div class="card note"><b>Cómo funciona.</b> Cada ejercicio trae una <b>ficha de campo</b> de una escuela ficticia. Ingresás con el usuario de práctica, cargás los datos como en el sistema real, guardás cada módulo y pedís la corrección. Los modos con guía y práctica no acreditan avance. Solo cuenta el examen: mínimo ${UMBRAL} % en cada uno de los cuatro ejercicios, sin omisiones esenciales ni errores críticos. Las notas anteriores a esta versión se conservan como histórico y no acreditan el módulo ${N_CASOS}.
+  <div class="muted" style="margin-top:.4rem">${!USER || PERFIL?.virtual ? "Sin matrícula: podés practicar, pero no registrar notas." : "Volvé al aula después de cada ejercicio para registrar la nota. " + (B.modo === "demo" ? "Solo en este navegador, no hay seguimiento remoto." : "Esperá a sincronizar antes de cambiar de dispositivo.")}</div></div>
   <div class="grid">${tarjetas}
     <div class="card"><span class="tag">Sin nota</span><h3 style="margin:.4rem 0 .2rem">Modo libre</h3><p class="muted" style="margin:0 0 .5rem">Recorré todas las pantallas para conocerlas, sin ficha ni corrección.</p><a class="btn sm sec" href="${SIM_URL}?ej=libre">Abrir</a></div></div>
   ${SIM && MOSTRAR_PENDIENTES ? `<h2>⚠ Supuestos del simulador</h2><div class="card"><ul style="margin:0;padding-left:1.2rem">${SIM.SUPUESTOS.map(x => `<li>${esc(x)}</li>`).join("")}</ul></div>` : ""}`;
@@ -107,6 +181,7 @@ function navHtml(ruta) {
     h += it(`/modulo/${m.n}`, `${m.n}. ${esc(m.corto)}`, p ? `<span class="dot">${p.pct >= 1 ? "✅" : Math.round(p.pct * 100) + "%"}</span>` : "");
   });
   h += `<div class="grp">🖥️ Práctica guiada</div>` + it("/simulador", "🖥️ Simulador del RUE");
+  h += it("/planos", "📐 Planos · Magicplan");
   h += it("/calidad", "🔎 Control de calidad");
   h += `<div class="grp">🎓 Cierre</div>` + it("/final", "📝 Evaluación final", USER ? `<span class="dot">${aprobado("final") ? "✅" : ""}</span>` : "") + it("/notas", "📊 Mi avance y constancia");
   h += `<div class="grp">Apoyo</div>` + it("/recursos", "📚 Recursos y glosario");
@@ -151,6 +226,7 @@ function vInicio() {
   <div class="card"><ol style="margin:0;padding-left:1.2rem">
    <li><b>Estudiá</b> cada módulo paso a paso. Está pensado para leer en el celular, en sesiones cortas.</li>
    <li><b>Practicá</b> en Magicplan con tu propio proyecto de práctica y marcá las actividades.</li>
+   <li><b>Dibujá</b> las cuatro escuelas en el <a href="#/planos">simulador de planos</a> y compará el resultado con la ficha RUE.</li>
    <li><b>Ensayá</b> la carga de datos en el <a href="#/simulador">Simulador del RUE</a>, con escuelas ficticias y corrección automática.</li>
    <li><b>Respondé</b> el quiz de cada módulo y los casos de campo; reintentos ilimitados, cuenta tu mejor resultado.</li>
    <li><b>Rendí</b> la evaluación final y descargá tu constancia en <a href="#/notas">Mi avance</a>.</li></ol>
@@ -183,6 +259,7 @@ function vModulo(n) {
   return `<span class="tag">${BLOQUE_ICO[m.bloque] || ""} ${esc(m.bloque)} · Módulo ${m.n}</span> <span class="tag">⏱ ${esc(m.duracion)}</span>
   <h1>${esc(m.titulo)}</h1><p class="sub">${esc(m.resumen)}</p>
   ${USER ? `<div id="prog_mod">${bar(p.pct, p.pct >= 1 ? "ok" : "")}<span class="muted">${p.done}/${p.items} completado</span></div>` : ""}
+  ${m.bloque==="Magicplan" ? '<p><a class="btn sec" href="#/planos">Practicar en el simulador de planos</a></p>' : ""}
   <h2>🎯 Al terminar vas a poder…</h2><div class="card"><ul style="margin:0;padding-left:1.2rem">${m.objetivos.map(o => `<li>${esc(o)}</li>`).join("")}</ul></div>
   ${(m.videos || []).length ? `<h2>🎬 Videos</h2><div class="videos">${m.videos.map(v => `<figure class="video card"><button type="button" class="vid-facade" data-yt="${esc(v.id)}" aria-label="Reproducir: ${esc(v.titulo)}"><img src="https://i.ytimg.com/vi/${esc(v.id)}/hqdefault.jpg" alt="" loading="lazy"><span class="vid-play">▶</span></button>
     <figcaption><b>${esc(v.titulo)}</b><span class="muted"> · ${esc(v.canal)} · <a href="https://www.youtube.com/watch?v=${esc(v.id)}" target="_blank" rel="noopener">ver en YouTube</a></span>${v.nota ? `<div class="muted">${esc(v.nota)}</div>` : ""}</figcaption></figure>`).join("")}</div>
@@ -199,7 +276,7 @@ function vModulo(n) {
     <input type="checkbox" id="chk_${a.id}" ${a.tipo === "sim" ? "" : `data-act="${a.id}"`} ${S.done[a.id] ? "checked" : ""} ${USER && a.tipo !== "sim" ? "" : "disabled"}>
     <div style="flex:1"><label for="chk_${a.id}" style="margin:0;font-weight:600">${esc(a.titulo)}</label> ${a.tipo === "practica" ? '<span class="tag">Práctica en Magicplan</span>' : a.tipo === "sim" ? '<span class="tag">Simulador del RUE</span>' : ""}
     ${a.desc ? `<div class="muted">${esc(a.desc)}</div>` : ""}
-    ${a.tipo === "sim" ? `<div class="row" style="margin-top:.4rem"><a class="btn sm" href="${SIM_URL}?ej=${esc(a.id.replace(/^sim_/, ""))}">Abrir ejercicio</a><span class="muted">${simRes()[a.id.replace(/^sim_/, "")] ? `Mejor resultado: ${simRes()[a.id.replace(/^sim_/, "")].mejor} %` : ""}</span></div>` : ""}</div></div></div>`).join("")}` : ""}
+    ${a.tipo === "sim" ? `<div>${esc(simNota(S.sim[a.id.slice(4)]))}${simEnlaces(a.id.slice(4))}</div>` : ""}</div></div></div>`).join("")}` : ""}
   ${m.quizIds.filter(id => D.quizzes[id].tipo === "quiz").map(quizCard).join("") ? `<h2>🧠 Quiz del módulo</h2>${m.quizIds.filter(id => D.quizzes[id].tipo === "quiz").map(quizCard).join("")}` : ""}
   <div class="row" style="justify-content:space-between;margin-top:1.5rem">${prev ? `<a class="btn sec" href="#/modulo/${prev.n}">← Módulo ${prev.n}</a>` : "<span></span>"}${next ? `<a class="btn sec" href="#/modulo/${next.n}">Módulo ${next.n} →</a>` : `<a class="btn" href="#/final">Ir a la evaluación final →</a>`}</div>`;
 }
@@ -307,7 +384,7 @@ function vFinal() {
   const req = requisitos(), faltan = req.filter(r => !r.ok), qq = S.quiz.final;
   return `<h1>📝 Evaluación final</h1><p class="sub">${D.final.n} preguntas sorteadas de todos los módulos y casos. Se aprueba con ${UMBRAL}%. Podés reintentar; cada intento trae preguntas distintas.</p>
   ${qq ? `<div class="card"><b>Mejor resultado: ${qq.mejor}%</b> · ${qq.intentos.length} intento(s) ${aprobado("final") ? '<span class="tag ok">Aprobada</span>' : ""}</div>` : ""}
-  ${faltan.length ? `<div class="card note"><b>Antes de rendir, te conviene completar:</b><ul>${faltan.map(r => `<li>${esc(r.t)}</li>`).join("")}</ul>Podés rendir igual para practicar, pero la constancia exige aprobar también los tres ejercicios del simulador y marcar el simulacro entregado.</div>` : '<div class="card"><b>Tenés todo completo.</b> ¡Éxitos!</div>'}
+  ${faltan.length ? `<div class="card note"><b>Antes de rendir, te conviene completar:</b><ul>${faltan.map(r => `<li>${esc(r.t)}</li>`).join("")}</ul>Podés rendir igual para practicar, pero la constancia exige aprobar también los cuatro exámenes del simulador RUE y marcar el simulacro entregado.</div>` : '<div class="card"><b>Tenés todo completo.</b> ¡Éxitos!</div>'}
   <a class="btn" href="#/quiz/final">${qq ? "Rendir de nuevo" : "Comenzar la evaluación"}</a>`;
 }
 
@@ -320,10 +397,11 @@ async function vNotas() {
   return `<h1>Mi avance y constancia</h1><p><a href="#/calidad">Control de calidad</a> · ${Object.entries(talleres).map(([k,t])=>t.nombre+": "+notaCalidad(S,k)).join(" / ")}</p><p class="sub">${esc(nombreCompleto(PERFIL))}${PERFIL?.cedula ? ` · C.I. ${esc(PERFIL.cedula)}` : ""}</p>
   <div class="kpis"><div class="card"><div class="muted">Avance</div><div class="big">${Math.round(progTotal() * 100)}%</div>${bar(progTotal())}</div>
    <div class="card"><div class="muted">Evaluación final</div><div class="big">${S.quiz.final ? S.quiz.final.mejor + "%" : "–"}</div></div>
-   <div class="card"><div class="muted">Estado</div><div class="big" style="font-size:1.3rem">${!cert ? "En curso" : oficial?.validado ? "Aprobado por supervisión" : oficial ? "Pendiente de validación" : "Validación no disponible"}</div></div></div>
-  <div class="card"><b>Simulador obligatorio (mínimo 80 % en cada ejercicio)</b><p>${esc(simResumen(S))}</p>Si solo tenías marcas antiguas sin nota individual, repetí los ejercicios desde el aula.</div><h2>Detalle por módulo</h2><div class="card tw"><table><thead><tr><th>Módulo</th><th>Lección</th><th>Actividades</th><th>Quiz / casos (mejor)</th><th>Avance</th></tr></thead><tbody>${filas}</tbody></table></div>
+   <div class="card"><div class="muted">Estado</div><div class="big" style="font-size:1.3rem">${!cert ? "En curso" : control.validacionActual(S,oficial) ? "Aprobado por supervisión" : oficial ? "Pendiente de validación" : "Validación no disponible"}</div></div></div>
+  <div class="card"><a href="#/planos">Planos · Magicplan</a> (evaluación independiente)${detallePlanos(S)}</div>
+  <div class="card"><b>Simulador RUE obligatorio (mínimo 80 % en cada ejercicio)</b>${simDetalle(S)}Las notas históricas no acreditan esta versión. Rendí cada examen desde el aula.</div><h2>Detalle por módulo</h2><div class="card tw"><table><thead><tr><th>Módulo</th><th>Lección</th><th>Actividades</th><th>Quiz / casos (mejor)</th><th>Avance</th></tr></thead><tbody>${filas}</tbody></table></div>
   ${cert ? `<div class="card constancia"><div class="cons-top"><span class="logo">RUE</span><div><b>CONSTANCIA DEL CURSO VIRTUAL</b><div class="muted">${esc(C.programa)}</div></div></div>
-    <p>${oficial?.validado ? "Aprobación virtual validada por supervisión." : "Resumen automático sin validación acreditada."} Se deja constancia de que <b>${esc(nombreCompleto(PERFIL))}</b>${PERFIL?.cedula ? `, C.I. N.º ${esc(PERFIL.cedula)},` : ""} completó el curso <b>${esc(C.curso)}</b>, aprobó los quizzes de los ${MODS.length} módulos, los seis casos, los tres ejercicios del simulador y la evaluación final con <b>${S.quiz.final.mejor}%</b>.</p>
+    <p>${control.validacionActual(S,oficial) ? "Aprobación virtual validada por supervisión." : "Resumen automático sin validación acreditada."} Se deja constancia de que <b>${esc(nombreCompleto(PERFIL))}</b>${PERFIL?.cedula ? `, C.I. N.º ${esc(PERFIL.cedula)},` : ""} completó el curso <b>${esc(C.curso)}</b>, aprobó los quizzes de los ${MODS.length} módulos, los seis casos, los cuatro exámenes del simulador RUE y la evaluación final con <b>${S.quiz.final.mejor}%</b>.</p>
     <p class="muted">Emitida el ${esc(fecha)} · No habilita para campo. Referencia: ${esc((USER.uid || "").slice(-8).toUpperCase())}</p>
     ${MOSTRAR_PENDIENTES ? '<p class="muted">Constancia de prueba del borrador: el formato oficial y la firma están por definir.</p>' : ""}</div>
     <div class="row noprint"><button class="btn" onclick="window.print()">🖨 Imprimir o guardar en PDF</button></div>`
@@ -533,8 +611,8 @@ async function vDocente() {
     <td><b>${esc(p.apellidos)}, ${esc(p.nombres)}</b><div class="muted">${esc(p.email || "")}</div></td><td>${esc(p.departamento)}${p.equipo ? `<div class="muted">${esc(p.equipo)}</div>` : ""}</td><td>${esc(p.dispositivo || "–")}</td>
     <td>${bar(e.pct)}<span class="muted">${Math.round(e.pct * 100)}%</span></td>
     ${MODS.map(m => `<td class="c">${m.quizIds.length ? m.quizIds.filter(id => D.quizzes[id].tipo === "quiz").map(id => e.st.quiz[id] ? `<span class="${aprobado(id, e.st) ? "ok" : "bad"}">${esc(e.st.quiz[id].mejor)}</span>` : "–").join("") || `${m.quizIds.filter(id => aprobado(id, e.st)).length}/${m.quizIds.length}` : "–"}</td>`).join("")}
-    <td class="c">${e.st.quiz.final ? `<span class="${aprobado("final", e.st) ? "ok" : "bad"}">${esc(e.st.quiz.final.mejor)}</span>` : "–"}</td><td>${esc(simResumen(e.st))}</td><td>${e.cert ? "Cumple" : "En curso"}</td><td>${a.oficial.validado && e.cert ? "Validado" : "Sin validar"} ${e.cert || a.oficial.validado ? `<button type="button" class="btn sec sm" data-validar="${i}">${a.oficial.validado ? "Revocar" : "Validar"}</button>` : ""}</td>${Object.keys(talleres).map(k=>`<td>${notaCalidad(e.st,k)}</td>`).join("")}<td><details><summary>${control.pendientes(e.st).length} pendientes</summary>${esc(pendientes(e.st))}</details></td></tr>`; }).join("");
-  return `<h1>🧑‍🏫 Panel de supervisión</h1>${demoBanner()}<a class="btn sec" href="#/calidad">Control de calidad</a> <button class="btn sec" id="recargar">Actualizar resultados</button><p class="sub">Avance de los encuestadores registrados. Los números de cada módulo son el mejor porcentaje del quiz (M11: calidad del dato). Las columnas QC indican el último resultado por ruta, independiente del curso general.</p>
+    <td class="c">${e.st.quiz.final ? `<span class="${aprobado("final", e.st) ? "ok" : "bad"}">${esc(e.st.quiz.final.mejor)}</span>` : "–"}</td><td>${simDetalle(e.st)}</td><td>${detallePlanos(e.st)}</td><td>${e.cert ? "Cumple" : "En curso"}</td><td>${control.validacionActual(e.st,a.oficial) && e.cert ? "Validado" : "Sin validar"} ${e.cert || control.validacionActual(e.st,a.oficial) ? `<button type="button" class="btn sec sm" data-validar="${i}">${control.validacionActual(e.st,a.oficial) ? "Revocar" : "Validar"}</button>` : ""}</td>${Object.keys(talleres).map(k=>`<td>${notaCalidad(e.st,k)}</td>`).join("")}<td><details><summary>${control.pendientes(e.st).length} pendientes</summary>${esc(pendientes(e.st))}</details></td></tr>`; }).join("");
+  return `<h1>🧑‍🏫 Panel de supervisión</h1>${demoBanner()}<a class="btn sec" href="#/planos">Planos</a> <a class="btn sec" href="#/calidad">Control de calidad</a> <button class="btn sec" id="recargar">Actualizar resultados</button><p class="sub">Avance de los encuestadores registrados. Los números de cada módulo son el mejor porcentaje del quiz (M11: calidad del dato). Planos se evalúa aparte; el cruce con el RUE simulado es informativo. Las columnas QC indican el último resultado por ruta, independiente del curso general.</p>
   <div class="kpis"><div class="card"><div class="muted">Encuestadores registrados</div><div class="big">${n}</div></div>
    <div class="card"><div class="muted">Avance promedio</div><div class="big">${Math.round(prom * 100)}%</div></div>
    <div class="card"><div class="muted">Cumplen requisitos virtuales</div><div class="big">${certs}</div></div></div>
@@ -542,18 +620,18 @@ async function vDocente() {
   <p>Totales del aula por destino declarado. La aprobación virtual se calcula con los resultados registrados. No acredita la práctica presencial ni habilita la salida a campo.</p>
   <div class="tw"><table><thead><tr><th>Destino</th><th>Inscritos</th><th>Cumplen requisitos</th><th>En curso</th></tr></thead><tbody>${zonas}</tbody></table></div></details>
   <div class="card"><div class="row" style="justify-content:space-between"><input type="text" id="dq" placeholder="Buscar por nombre, cédula, departamento o equipo…" style="flex:1;min-width:220px" value="${esc(FILTRO)}"><button class="btn sec" id="csv">⬇ CSV completo</button></div>
-   <div class="tw"><table class="tdoc"><thead><tr><th>Encuestador/a</th><th>Departamento</th><th>Dispositivo</th><th>Avance</th>${MODS.map(m => `<th class="c" title="${esc(m.titulo)}">M${m.n}</th>`).join("")}<th class="c">Final</th><th>Simulador</th><th>Curso virtual</th><th>Supervisión</th><th>QC Supervisión</th><th>QC Gabinete</th><th>Pendientes</th></tr></thead><tbody id="dtb">${filas || `<tr><td colspan="${MODS.length + 11}" class="muted">Todavía no hay encuestadores registrados.</td></tr>`}</tbody></table></div></div>
+   <div class="tw"><table class="tdoc"><thead><tr><th>Encuestador/a</th><th>Departamento</th><th>Dispositivo</th><th>Avance</th>${MODS.map(m => `<th class="c" title="${esc(m.titulo)}">M${m.n}</th>`).join("")}<th class="c">Final</th><th>Simulador RUE</th><th>Planos</th><th>Curso virtual</th><th>Supervisión</th><th>QC Supervisión</th><th>QC Gabinete</th><th>Pendientes</th></tr></thead><tbody id="dtb">${filas || `<tr><td colspan="${MODS.length + 12}" class="muted">Todavía no hay encuestadores registrados.</td></tr>`}</tbody></table></div></div>
   <h2>Preguntas con más errores</h2><div class="card">${sinIntentos ? "Error al consultar los intentos. Actualizá el panel." : dificiles.length ? `<ol>${dificiles.map(([k, v]) => `<li>${esc(k)} <span class="muted">· ${Math.round(v.mal / v.n * 100)}% de error en ${v.n} respuestas</span></li>`).join("")}</ol><p class="muted" style="margin:0">Útil para decidir qué reforzar en la capacitación presencial.</p>` : '<span class="muted">Se mostrará cuando haya al menos dos respuestas por pregunta.</span>'}</div>`;
 }
 function bindDocente() {
   if (!ES_DOC) return;
-  for (const btn of $("[data-validar]")) btn.addEventListener("click", async () => {
+  for (const btn of document.querySelectorAll("[data-validar]")) btn.addEventListener("click", async () => {
     const a = ALUMNOS[Number(btn.dataset.validar)];
-    if (!a || (!a.oficial.validado && !estadoAlumno(a).cert)) return;
+    if (!a || (!control.validacionActual(estadoAlumno(a).st,a.oficial) && !estadoAlumno(a).cert)) return;
     if (!confirm(btn.textContent + " la aprobación virtual de " + nombreCompleto(a.perfil) + " tras revisar los respaldos?")) return;
     btn.disabled = true;
     try {
-      await B.guardarCalificaciones(a.uid, {validado: !a.oficial.validado, por: USER.uid});
+      await B.guardarCalificaciones(a.uid, {validado: !control.validacionActual(estadoAlumno(a).st,a.oficial), por: USER.uid});
       await render();
     } catch (e) { btn.disabled = false; aviso(msgError(e), "bad"); }
   });
@@ -561,9 +639,9 @@ function bindDocente() {
   const filtrar = () => { FILTRO = $("#dq").value.toLowerCase(); $$("#dtb tr[data-f]").forEach(r => r.hidden = !r.dataset.f.includes(FILTRO)); };
   $("#dq")?.addEventListener("input", filtrar); if ($("#dq") && FILTRO) filtrar();
   $("#csv")?.addEventListener("click", () => {
-    const cab = ["apellidos", "nombres", "cedula", "email", "telefono", "departamento", "equipo", "supervisor", "dispositivo", "avance_pct", ...Object.keys(D.quizzes).map(id => "quiz_" + id), "final", ...control.ids.flatMap(id => [id+"_mejor",id+"_intentos",id+"_fecha"]), "cumple_requisitos", "validado_supervision", "qc_supervision", "qc_gabinete", "pendientes"];
+    const cab = ["apellidos", "nombres", "cedula", "email", "telefono", "departamento", "equipo", "supervisor", "dispositivo", "avance_pct", ...Object.keys(D.quizzes).map(id => "quiz_" + id), "final", ...Object.keys(simCSV(empty())), ...Object.keys(csvPlanos(empty())), "cumple_requisitos", "validado_supervision", "qc_supervision", "qc_gabinete", "pendientes"];
     const csvq = v => `"${String(v ?? "").replace(/^\s*[=+@-]/, x => "'" + x).replace(/"/g, '""')}"`;
-    const filas = ALUMNOS.map(a => { const e = estadoAlumno(a), p = a.perfil; return [p.apellidos, p.nombres, p.cedula, p.email, p.telefono, p.departamento, p.equipo, p.supervisor, p.dispositivo, Math.round(e.pct * 100), ...Object.keys(D.quizzes).map(id => e.st.quiz[id]?.mejor ?? ""), e.st.quiz.final?.mejor ?? "", ...control.ids.flatMap(id => { const x = e.st.sim[id]; return [x?.mejor, x?.intentos, x?.fecha]; }), e.cert ? "si" : "no", e.cert && a.oficial.validado ? "si" : "no", ...Object.keys(talleres).map(k=>notaCalidad(e.st,k)), pendientes(e.st)].map(csvq).join(","); });
+    const filas = ALUMNOS.map(a => { const e = estadoAlumno(a), p = a.perfil; return [p.apellidos, p.nombres, p.cedula, p.email, p.telefono, p.departamento, p.equipo, p.supervisor, p.dispositivo, Math.round(e.pct * 100), ...Object.keys(D.quizzes).map(id => e.st.quiz[id]?.mejor ?? ""), e.st.quiz.final?.mejor ?? "", ...Object.values(simCSV(e.st)), ...Object.values(csvPlanos(e.st)), e.cert ? "si" : "no", e.cert && control.validacionActual(e.st,a.oficial) ? "si" : "no", ...Object.keys(talleres).map(k=>notaCalidad(e.st,k)), pendientes(e.st)].map(csvq).join(","); });
     descargar(`avance_encuestadores_${new Date().toISOString().slice(0, 10)}.csv`, "﻿" + [cab.join(","), ...filas].join("\n"));
   });
 }
@@ -590,7 +668,7 @@ async function render() {
   if (ES_DOC && PERFIL?.virtual && !a) { location.hash = "#/docente"; return; }
   if (!USER && a === "invitado") { setInv(true); location.hash = "#/"; return; }
   if (!USER && (a === "acceso" || a === "registro")) setInv(false);
-  if (!USER && a === "calidad") setInv(true);
+  if (!USER && ["calidad","simulador","planos"].includes(a)) setInv(true);
   syncSim();
   const invitado = !USER && INV;
   if (!USER && !invitado) { guest = true; if (a === "registro") { html = vRegistro(); bind = bindRegistro; crumb = "Crear cuenta"; } else { html = vAcceso(); bind = bindAcceso; crumb = "Ingresar"; } }
@@ -607,6 +685,7 @@ async function render() {
       case "notas": html = await vNotas(); crumb = "Mi avance"; break;
       case "calidad": html = vCalidad(b); crumb = "Control de calidad"; bind = () => $("#qc")?.addEventListener("submit", e => corregirCalidad(e,b)); break;
       case "recursos": html = vRecursos(); crumb = "Recursos"; bind = bindRecursos; break;
+      case "planos": html = await vPlanos(); crumb = "Planos · Magicplan"; break;
       case "simulador": html = await vSimulador(); crumb = "Simulador del RUE"; break;
       case "perfil": html = vPerfil(); crumb = "Mi perfil"; bind = bindPerfil; break;
       case "docente": html = await vDocente(); crumb = "Supervisión"; bind = bindDocente; break;

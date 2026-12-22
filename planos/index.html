@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Práctica de planos · Aula RUE</title>
+<link rel="stylesheet" href="editor.css">
+</head>
+<body>
+<header><a href="../aula/#/planos">← Aula</a><strong>Taller de planos</strong><span id="modo"></span><span id="reloj">00:00</span></header>
+<main>
+<div class="row"><div><small id="codigo"></small><h1 id="titulo">Cargando ficha…</h1></div>
+<div class="row"><button id="pdf">Imprimir / PDF</button><button id="fin" class="prim">Evaluar plano</button></div></div>
+<p id="cuenta"></p>
+<div id="alerta" role="alert"></div>
+<section id="resultado" tabindex="-1" hidden></section>
+<details id="ficha" open><summary>Ficha de campo · medidas y referencias</summary>
+<p>Usá metros. Las medidas provienen del ejercicio RUE. Los muros de las aberturas y los códigos de fotos son consignas simuladas. La distribución es libre dentro del bloque, sin superposiciones. El patio se dibuja por separado.</p>
+<div class="scroll"><table><thead><tr><th>Elemento</th><th>Planta</th><th>Largo × ancho</th><th>Puerta</th><th>Ventana</th><th>Foto</th></tr></thead><tbody id="datos"></tbody></table></div>
+</details>
+<div class="work">
+<section class="editor">
+<div class="row"><h2>Elementos</h2><b id="total"></b></div>
+<div id="lista"></div>
+<form id="form">
+<h2 id="pieza"></h2>
+<label>Planta<select id="planta"></select></label>
+<div class="par"><label>Largo (m)<input id="l" inputmode="decimal" required></label><label>Ancho (m)<input id="a" inputmode="decimal" required></label></div>
+<fieldset id="amb">
+<legend>Posición desde la esquina superior izquierda</legend>
+<div class="par"><label>X hacia el este<input id="x" inputmode="decimal" required></label><label>Y hacia el sur<input id="y" inputmode="decimal" required></label></div>
+<div class="par"><label>Puerta<select id="puerta"></select></label><label>Ventana<select id="ventana"></select></label></div>
+<label>Foto simulada<select id="foto"></select></label>
+</fieldset>
+<div class="row"><button class="prim" id="guardar">Guardar</button><button type="button" id="quitar">Quitar</button></div>
+</form>
+</section>
+<section class="papel">
+<div class="row"><h2 id="vista"></h2><b>↑ Norte</b></div>
+<p id="guia"></p>
+<svg id="plano" role="img" aria-label="Plano a escala de la planta seleccionada"></svg>
+<p class="legend">Cuadrícula de 1 m · <b>▰ Puerta</b> · <strong>▰ Ventana</strong> · Trazo discontinuo: edición sin guardar</p>
+<p id="info" role="status"></p>
+<div id="inventario"></div>
+</section>
+</div>
+<div class="row pie"><button id="cruce">Comparar con mi ficha RUE</button><a id="rue">Abrir carga RUE ↗</a><button id="reset">Empezar de nuevo</button></div>
+<div id="diferencias" tabindex="-1"></div>
+<div id="impresion"></div>
+<footer>Simulador educativo independiente. No utiliza la cuenta de magicplan ni envía planos al MEC. No sustituye la práctica en la aplicación real.</footer>
+</main>
+<script src="../simulador/sim_datos.js"></script>
+<script type="module" src="editor.mjs"></script>
+</body></html>

@@ -63,7 +63,7 @@ async function crearFirebase(cfg) {
     cambiarEstadoMatricula: (uid, activa) => fb.setDoc(fb.doc(db, "usuarios", uid), { matriculaActiva: activa, bajaFecha: activa ? null : fb.serverTimestamp(), actualizado: fb.serverTimestamp() }, { merge: true }),
     cargarProgreso: uid => get("progreso", uid),
     guardarProgreso: (uid, p) => fb.setDoc(fb.doc(db, "progreso", uid), { ...p, actualizado: fb.serverTimestamp() }),
-    async cargarCalificaciones(uid) { return (await get("calificaciones", uid))?.oficial || {}; },
+    async cargarCalificaciones(uid) { const d = await get("calificaciones", uid); return {...d?.oficial, fechaMs:d?.actualizado?.toMillis?.() ?? 0}; },
     diag: {},
     async esDocente(u) {
       if (!u?.emailVerified) { this.diag.motivo = "correo_no_verificado"; return false; }
@@ -73,7 +73,7 @@ async function crearFirebase(cfg) {
     async listarAlumnos() {
       const [us, pr, ca] = await Promise.all(["usuarios", "progreso", "calificaciones"].map(c => fb.getDocs(fb.collection(db, c))));
       const m = {}; us.forEach(d => m[d.id] = { uid: d.id, perfil: d.data(), progreso: {}, oficial: {} });
-      pr.forEach(d => m[d.id] && (m[d.id].progreso = d.data())); ca.forEach(d => m[d.id] && (m[d.id].oficial = d.data().oficial || {}));
+      pr.forEach(d => m[d.id] && (m[d.id].progreso = d.data())); ca.forEach(d => m[d.id] && (m[d.id].oficial = {...d.data().oficial, fechaMs:d.data().actualizado?.toMillis?.() ?? 0}));
       return Object.values(m);
     },
     guardarIntentoQuiz: (uid, intento) => fb.setDoc(fb.doc(db, "respuestas_quiz", intento.id), { ...intento, uid }),
@@ -187,7 +187,7 @@ function crearDemo(cfg) {
     async guardarSeguimiento(datos) { const d = db0(); d.seguimiento = datos; wr(d); },
     async listarEnviosSeguimiento() { return Object.values(db0().seguimientoEnvios); },
     async cargarPlanillasDocente() { return { planillas: cfg.demo?.planillas || {} }; },
-    async guardarCalificaciones(u, o) { const d = db0(); d.calificaciones[u] = o; wr(d); },
+    async guardarCalificaciones(u, o) { const d = db0(); d.calificaciones[u] = {...o,fechaMs:Date.now()}; wr(d); },
     async cargarVisibilidad() { const v = db0().ajustes?.visibilidad || {}; return { ocultos: v.ocultos || {}, eliminados: v.eliminados || {} }; },
     async guardarVisibilidad(ocultos, eliminados = {}) { const d = db0(); d.ajustes = { ...(d.ajustes || {}), visibilidad: { ocultos, eliminados } }; wr(d); },
     async eliminarClase(id) { const d = db0(); delete d.clases[id]; wr(d); },

@@ -3,9 +3,21 @@
 export function seguimiento(D) {
   const sims = D.modulos.flatMap(m => m.actividades.filter(a => a.tipo === "sim"));
   const ids = sims.map(a => a.id.slice(4));
+  const planos = ids.map(id => "plano_" + id);
+  const simulaciones = [...ids, ...planos];
   const nota = v => Number.isInteger(v) && v >= 0 && v <= 100;
   const pasa = v => nota(v) && v >= D.umbral;
-  const simOk = (st, id) => pasa(st.sim?.[id]?.mejor) && st.sim[id].intentos > 0;
+  const valido = r => r && nota(r.mejor) && nota(r.ultimo) && Number.isSafeInteger(r.intentos) &&
+    r.intentos > 0 && Number.isFinite(Date.parse(r.fecha));
+  const vigente = r => r?.version === 3 && valido(r);
+  const simOk = (st, id) => vigente(st.sim?.[id]) && pasa(st.sim[id].mejor);
+  const planosAprobados = st => planos.filter(id => simOk(st,id)).length;
+  function validacionActual(st,oficial) {
+    return oficial?.validado === true && ids.every(id=>{
+      const r = st.sim[id];
+      return simOk(st,id) && Date.parse(r.primerAprobado || r.fecha) <= oficial.fechaMs;
+    });
+  }
   function requisitos(st) {
     return D.modulos.flatMap(m => [
       {ok: st.done["lec_" + m.n] === true, t: "Lección " + m.n},
@@ -20,11 +32,22 @@ export function seguimiento(D) {
   }
   function fusionar(st, local) {
     let cambio = false;
-    for (const id of ids) {
+    for (const id of simulaciones) {
       const r = local[id], prev = st.sim[id];
-      if (r && nota(r.mejor) && nota(r.ultimo) && Number.isSafeInteger(r.intentos) && r.intentos > 0 &&
-          Number.isFinite(Date.parse(r.fecha)) && (!prev || r.fecha > prev.fecha || r.mejor > prev.mejor)) {
-        st.sim[id] = {...r, mejor: Math.max(r.mejor, prev?.mejor ?? 0)};
+      if (vigente(r)) {
+        // Una nota histórica no compite con la versión corregida. Los detalles
+        // corresponden al último intento, aun si la mejor nota es anterior.
+        const actual = vigente(prev);
+        const reciente = !actual || Date.parse(r.fecha) > Date.parse(prev.fecha) ||
+          (Date.parse(r.fecha) === Date.parse(prev.fecha) && r.intentos > prev.intentos);
+        if (reciente || r.mejor > prev.mejor) {
+          const historico = actual ? prev.historico : prev;
+          st.sim[id] = {...(reciente ? r : prev), mejor: actual ? Math.max(prev.mejor, r.mejor) : r.mejor,
+            historico: historico ?? r.historico ?? null};
+          cambio = true;
+        }
+      } else if (!prev && valido(r)) {
+        st.sim[id] = {...r};
         cambio = true;
       }
       if (simOk(st, id)) st.done["sim_" + id] = true;
@@ -32,5 +55,5 @@ export function seguimiento(D) {
     }
     return cambio;
   }
-  return {ids, requisitos, pendientes, fusionar, simOk};
+  return {ids, planos, planosAprobados, requisitos, pendientes, fusionar, simOk, vigente, validacionActual};
 }

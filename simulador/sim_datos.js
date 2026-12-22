@@ -239,8 +239,8 @@ const MODULOS = [
   { id: "laboratorio", t: "Laboratorio", ty: "rep", add: "Agregar Laboratorio", btnEditar: "Editar Laboratorio", btnEliminar: "Eliminar Laboratorio", amb: true, secs: ambiente("laboratorio") },
   { id: "taller", t: "Taller", ty: "rep", add: "Agregar Taller", btnEditar: "Editar Taller", btnEliminar: "Eliminar Taller", amb: true, secs: ambiente("taller") },
   { id: "sanitario", t: "Sanitarios", ty: "rep", add: "Agregar Sanitario", btnEditar: "Editar Sanitario", btnEliminar: "Eliminar Sanitario", amb: true, secs: [
-    { n: "1", t: "Dimensiones", qs: [{ id: "dim", n: "1.1", t: "Dimensiones", ty: "nums", f: [["l", "Largo (m)"], ["a", "Ancho (m)"]], req: true,
-      ayuda: "¡Atención con las unidades! El manual indica cargar las dimensiones del sanitario en CENTÍMETROS (un sanitario típico mide entre 200 y 400 cm de largo), aunque la pantalla diga (m)." }] },
+    { n: "1", t: "Dimensiones en centímetros", qs: [{ id: "dim", n: "1.1", t: "Dimensiones", ty: "nums", f: [["l", "Largo (cm)"], ["a", "Ancho (cm)"]], req: true,
+      ayuda: "En esta práctica, seguí el manual: para sanitarios usá centímetros. Ejemplo: 3,20 m son 320 cm. En otros ambientes usá metros." }] },
     { n: "2", t: "Uso del baño", qs: [
       { id: "uso", n: "2.1", t: "Uso diferenciado del baño", ty: "radio", o: ["Solo hombres", "Solo mujeres", "Indistinto"], req: true },
       { id: "acc", n: "2.2", t: "Cuenta con espacio accesible para personas con discapacidad", ty: "radio", o: SN, req: true, ayuda: "Cabina de al menos 1,50 × 1,50 m con barras de apoyo." },
@@ -273,7 +273,7 @@ const EJERCICIOS = [
     escuela: { dep: "Cordillera", dist: "Caacupé", loc: "COMPAÑÍA PRÁCTICA", cod: "9990001", nom: "ESCUELA BÁSICA DE PRÁCTICA N° 1", dir: "Camino vecinal km 2",
       inst: ["9990001 - ESCUELA BÁSICA DE PRÁCTICA N° 1 - EEB"] },
     ficha: [
-      ["Ubicación", ["El mapa del RUE muestra «Se produjo un error». En Google Maps copiaste: −25.38672, −57.14127."]],
+      ["Ubicación", ["El mapa del RUE muestra «Se produjo un error». En Google Maps copiaste: -25.38672, -57.14127."]],
       ["Exteriores", ["Último tramo hasta la escuela: 2 km de camino de tierra.",
         "Alambre tejido en el frente y los costados; el fondo no tiene cerco.",
         "No hay escenario exterior. Hay mástil con plataforma. No hay camineros: solo senderos de tierra.",
@@ -358,7 +358,7 @@ const EJERCICIOS = [
     escuela: { dep: "Boquerón", dist: "Mariscal Estigarribia", loc: "COMUNIDAD PRÁCTICA", cod: "9990003", nom: "ESCUELA INDÍGENA DE PRÁCTICA N° 3", dir: "Ruta Transchaco km 0 (referencia)",
       inst: ["9990003 - ESCUELA INDÍGENA DE PRÁCTICA N° 3 - EEB"] },
     ficha: [
-      ["Ubicación", ["Mapa con error. Coordenadas tomadas en Google Maps: −22.03150, −60.61420."]],
+      ["Ubicación", ["Mapa con error. Coordenadas tomadas en Google Maps: -22.03150, -60.61420."]],
       ["Exteriores", ["Camino de tierra.", "El predio no tiene ningún cerco.", "Sin escenario. Hay mástil con plataforma. Sin camineros. Sin rampas.",
         "El agua de lluvia escurre libremente por el terreno.", "No hay ningún sistema de seguridad ni contra incendios."]],
       ["Servicios", ["El agua se junta de la lluvia en un aljibe.", "Hay letrinas comunes de hoyo seco con losa, techo, paredes y puerta.", "Sin internet."]],
@@ -387,13 +387,54 @@ const EJERCICIOS = [
     } },
 ];
 
+// Variante ficticia del caso urbano. Solo se reutilizan las secciones comunes.
+const urbano = EJERCICIOS.find(e => e.id === "e2");
+const fichaUrbana = titulo => urbano.ficha.find(([t]) => t === titulo);
+const ambienteTecnico = {
+  _bp: PB, sit: "En uso", techo_m: TECHO_MAT[0], t_fis: "No", t_hue: "No", t_got: "No",
+  pared_m: "Ladrillo", p_fis: "No", p_desa: "No", p_rev: "Si", p_desp: "No", p_hum: "No",
+  piso_m: PISO_MAT[2], piso_e: "Completo sin roturas", pta_m: "Metal", pta_e: "Bueno",
+  ven_m: "Vidrio", ven_e: "Bueno", tab: "Si", inst: [INST[0]], aa: "No", cortes: "No",
+  ilum: "Si", toma: "Si", interv: "No"
+};
+EJERCICIOS.push({
+  id: "e4", nivel: "Integrador", titulo: "Colegio técnico con laboratorio y taller",
+  resumen: "Diferenciá ambientes, equipamiento fijo y circuitos exclusivos. Usá los valores del informe técnico simulado.",
+  escuela: { dep: "Central", dist: "Luque", loc: "BARRIO DE PRÁCTICA", cod: "9990004", nom: "COLEGIO TÉCNICO DE PRÁCTICA N° 4",
+    dir: "Calle de Práctica 4", gps: [-25.266, -57.484], inst: ["9990004 - COLEGIO TÉCNICO DE PRÁCTICA N° 4 - EM"] },
+  ficha: [
+    ...["Ubicación", "Exteriores", "Servicios", "Electricidad"].map(fichaUrbana),
+    ["Bloque 1 · Planta baja (única planta)", ["Rampa interna que cumple la norma INTN. Galería de 36 m × 2 m. Huella: 36 m × 12 m.",
+      "Tablero general en buen estado, 50 A. Luces exteriores. Sin cortes propios. Hay patio de recreo."]],
+    fichaUrbana("Área de recreación «Patio central»"), fichaUrbana("Aula 1 (Bloque 1 · Planta baja)"),
+    ["Datos comunes de Laboratorio 1 y Taller 1", ["Ambos en uso en el Bloque 1, planta baja. Losa sin fisuras, huecos ni goteras. Ladrillo revocado sin grietas, inclinación, desprendimientos ni humedad. Piso de cemento alisado completo sin roturas.",
+      "Puertas de metal y ventanas de vidrio en buen estado. Sin intervención inmediata.",
+      "Informe técnico simulado: cada ambiente tiene tablero seccional independiente, cables en electroductos embutidos, iluminación y tomacorrientes. Sin aire acondicionado ni cortes. Transcribí las potencias, no las calcules."]],
+    ["Laboratorio 1", ["8 m × 6 m. Tablero monofásico. Sin equipos de circuito exclusivo ni equipamiento fijo. 2 ventiladores, 6 luminarias y 8 tomacorrientes.",
+      "Potencias en W, sin separador de miles: máxima 4400, instalada 2500, requerida 3000."]],
+    ["Taller 1", ["10 m × 8 m. Tablero trifásico. Equipo fijo que requiere circuito exclusivo. Sin ventiladores. 8 luminarias y 12 tomacorrientes.",
+      "Potencias en W, sin separador de miles: máxima 9000, instalada 6500, requerida 7500."]],
+    fichaUrbana("Sanitario 1 (Bloque 1 · Planta baja)")
+  ],
+  esperado: {
+    ...urbano.esperado,
+    general: { ...urbano.esperado.general, coord: { lat: -25.266, lon: -57.484 } },
+    bloque: [{ ...urbano.esperado.bloque[0], gal_d: {l:36, a:2}, per: {l:36, a:12}, tab_a: 50 }],
+    aula: [urbano.esperado.aula[0]],
+    laboratorio: [{ ...ambienteTecnico, _n: "Laboratorio 1", dim: {l:8, a:6}, tab_t: "Monofásica", esp: "No", equip: "No",
+      vent: "Si", vent_c: 2, ilum_c: 6, toma_c: 8, w_max: 4400, w_inst: 2500, w_req: 3000 }],
+    taller: [{ ...ambienteTecnico, _n: "Taller 1", dim: {l:10, a:8}, tab_t: "Trifásica", esp: "Si", equip: "Si",
+      vent: "No", ilum_c: 8, toma_c: 12, w_max: 9000, w_inst: 6500, w_req: 7500 }]
+  }
+});
+
 /* Supuestos del simulador: lo que no se ve en las capturas del manual. */
 const SUPUESTOS = [
   "Pantallas de Servicios y Electricidad: el manual no trae capturas; preguntas, opciones y numeración se reconstruyeron con sus tablas.",
   "Preguntas que aparecen solo al responder «Si» (cantidades 7.2, 8.2, 8.4…, cantidad de boxes, defectos de techo y pared con sus m2): las capturas muestran formularios vacíos, donde esas preguntas no se ven. Textos tomados del manual.",
   "Ventana para agregar registros (número de bloque y planta, nombre del área, bloque-planta y nombre del ambiente): no hay captura.",
   "Mensajes de error y de guardado, y que «Editar» desbloquee un registro ya guardado.",
-  "Sanitarios: la pantalla dice «Largo (m)» pero el manual pide centímetros. El simulador corrige con centímetros, como dice el manual.",
+  "Sanitarios: el simulador muestra y corrige en centímetros según el manual. La captura histórica decía metros. Confirmar la unidad en el RUE vigente antes del operativo.",
   "Laboratorio y Taller: la sección «Intervención» al final se supone igual a la de Aula.",
   "Usuario y contraseña de práctica; el CAPTCHA es local y no se envía a ningún lado.",
 ];
